@@ -15,22 +15,24 @@ function makeSheet(name) {
         setValues(v) { v.forEach((row, i) => { rows[r - 1 + i] = rows[r - 1 + i] || []; row.forEach((x, j) => { rows[r - 1 + i][c - 1 + j] = x; }); }); return this; },
         setValue(x) { rows[r - 1][c - 1] = x; return this; },
         getValues() { const out = []; for (let i = 0; i < nr; i++) { const row = rows[r - 1 + i] || []; out.push(Array.from({ length: nc }, (_, j) => row[c - 1 + j] === undefined ? '' : row[c - 1 + j])); } return out; },
-        setFontWeight() { return this; }, setNumberFormat() { return this; }
+        setFontWeight() { return this; }, setNumberFormat() { return this; }, setFontSize() { return this; }
       };
     },
     appendRow(r) { rows.push(r.slice()); },
-    deleteRow(i) { rows.splice(i - 1, 1); }
+    deleteRow(i) { rows.splice(i - 1, 1); },
+    clear() { rows.length = 0; }, setColumnWidth() {}
   };
   return sh;
 }
 const sheets = {};
-const ss = { getSheetByName: (n) => sheets[n] || null, insertSheet: (n) => (sheets[n] = makeSheet(n)), toast() {} };
+const ss = { getSheetByName: (n) => sheets[n] || null, insertSheet: (n) => (sheets[n] = makeSheet(n)), toast() {}, getUrl: () => 'https://docs.google.com/spreadsheets/d/x' };
 
 function makeCal(id, name, color, events) {
   return {
     getId: () => id, getName: () => name, getColor: () => color,
     getEvents(a, b) { return events.filter(e => e.start < b && e.end > a).map(wrap); },
     createEvent(title, s, e) { const ev = { title, start: s, end: e, tags: {} }; events.push(ev); return wrap(ev); },
+    createEventSeries(title, s, e, rule) { const ev = { title, start: s, end: e, tags: {}, series: rule }; events.push(ev); return wrap(ev); },
     _events: events
   };
   function wrap(ev) {
@@ -53,7 +55,7 @@ const created = [];
 
 const ctx = {
   SpreadsheetApp: { getActive: () => ss, flush() {}, getUi: () => ({ createMenu: () => ({ addItem() { return this; }, addToUi() {} }) }) },
-  CalendarApp: { getAllCalendars: () => [school, ielts, classroom, holiday], createCalendar: (n) => { const c = makeCal('new@group', n, '#ccc', []); created.push(c); return c; } },
+  CalendarApp: { getDefaultCalendar: () => school, newRecurrence: () => { const r = { addWeeklyRule: () => r, until: (u) => { r.u = u; return r; } }; return r; }, getAllCalendars: () => [school, ielts, classroom, holiday], createCalendar: (n) => { const c = makeCal('new@group', n, '#ccc', []); created.push(c); return c; } },
   Utilities: {
     getUuid: () => Math.random().toString(16).slice(2) + Math.random().toString(16).slice(2) + '-x-y',
     formatDate: (d) => d.toISOString()
@@ -113,4 +115,11 @@ assert.strictEqual(ielts._events.filter(e => e.tags && e.tags.plannerBlock).leng
 assert(ielts._events.some(e => e.title === 'IELTS class'));
 r = post('saveSettings', { autoPlan: 'true', token: 'hacked' });
 assert.strictEqual(vm.runInContext('readSettings_().token', ctx), token, 'token cannot be changed via API');
+r = post('createEvent', { title: 'Study group', calendar: 'IELTS', start: at(3, 19).toISOString(), end: at(3, 20).toISOString(), remind: 15 });
+assert(r.ok, r.error); assert(ielts._events.some(e => e.title === 'Study group'), 'event created in chosen calendar');
+r = post('createEvent', { title: 'Weekly thing', calendar: 'Nope', start: at(4, 19).toISOString(), end: at(4, 20).toISOString(), repeat: 'weekly', until: at(30, 23).toISOString() });
+assert(r.ok, r.error); assert(school._events.some(e => e.title === 'Weekly thing' && e.series), 'unknown calendar falls back to default, weekly series');
+assert.strictEqual(post('createEvent', { title: '' }).ok, false, 'missing fields rejected');
+assert(r.data.sheetUrl, 'sheet url in state');
+assert(sheets.About && sheets.About.rows.length > 10, 'About tab written');
 console.log('Apps Script mock tests passed');

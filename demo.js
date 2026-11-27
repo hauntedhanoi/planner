@@ -3,7 +3,7 @@
  * Used until you connect your Google Sheet in Settings. Sample data is generic.
  */
 var Demo = (function () {
-  var KEY = 'planner.demo.v1';
+  var KEY = 'planner.demo.v2';
   var CATS = [
     { name: 'School', color: '#D7DBEF' }, { name: 'IELTS', color: '#B2E1F7' },
     { name: 'Apps', color: '#DDBDE6' }, { name: 'Chinese', color: '#FBECBE' },
@@ -52,9 +52,9 @@ var Demo = (function () {
         { id: uid(), title: 'Viết luận phụ cho trường RD', category: 'Apps', due: iso(day(34, 23, 59)), estMinutes: 360, doneMinutes: 60, priority: 2, status: 'todo', notes: '', link: '' }
       ],
       schools: [
-        { id: uid(), name: 'Trường mẫu A', system: 'Common App', round: 'RD', deadline: iso(day(34, 23, 59)), status: 'in progress', portal: '', checklist: [{ label: 'Personal statement', done: true }, { label: 'Supplement essay', done: false }, { label: 'Thư giới thiệu', done: true }, { label: 'Điểm SAT', done: true }, { label: 'Bảng điểm', done: false }], notes: '' },
-        { id: uid(), name: 'Trường mẫu B', system: 'Nộp trực tiếp', round: 'Rolling', deadline: iso(day(5, 12, 0)), status: 'submitted', portal: '', checklist: [{ label: 'Personal statement', done: true }, { label: 'Referee', done: false }, { label: 'Bảng điểm', done: true }], notes: '' },
-        { id: uid(), name: 'Trường mẫu C', system: 'UCAS', round: 'Equal consideration', deadline: iso(day(47, 18, 0)), status: 'not started', portal: '', checklist: [{ label: 'Personal statement', done: false }, { label: 'Reference', done: false }], notes: '' }
+        { id: uid(), name: 'University of Toronto', system: 'Common App', round: 'RD', deadline: iso(day(34, 23, 59)), status: 'in progress', portal: '', checklist: [{ label: 'Personal statement', done: true }, { label: 'Supplement essay', done: false }, { label: 'Thư giới thiệu', done: true }, { label: 'Điểm SAT', done: true }, { label: 'Bảng điểm', done: false }], notes: '' },
+        { id: uid(), name: 'National University of Singapore', system: 'Nộp trực tiếp', round: 'Rolling', deadline: iso(day(5, 12, 0)), status: 'submitted', portal: '', checklist: [{ label: 'Personal statement', done: true }, { label: 'Referee', done: false }, { label: 'Bảng điểm', done: true }], notes: '' },
+        { id: uid(), name: 'University of Melbourne', system: 'UCAS', round: 'Equal consideration', deadline: iso(day(47, 18, 0)), status: 'not started', portal: '', checklist: [{ label: 'Personal statement', done: false }, { label: 'Reference', done: false }], notes: '' }
       ],
       lastPlan: null
     };
@@ -89,7 +89,7 @@ var Demo = (function () {
 
   function state() {
     var s = load();
-    var events = weekEvents().concat(planned(s)).sort(function (a, b) { return a.start < b.start ? -1 : 1; });
+    var events = weekEvents().concat(planned(s), s.extraEvents || []).sort(function (a, b) { return a.start < b.start ? -1 : 1; });
     return {
       now: iso(new Date()), demo: true, settings: s.settings, categories: CATS,
       tasks: s.tasks, schools: s.schools, events: events,
@@ -99,7 +99,7 @@ var Demo = (function () {
   }
 
   function makePlan(s) {
-    var busy = weekEvents().map(function (e) { return { start: e.start, end: e.end }; });
+    var busy = weekEvents().concat(s.extraEvents || []).map(function (e) { return { start: e.start, end: e.end }; });
     var p = Scheduler.plan({ tasks: s.tasks, busy: busy, now: new Date(), settings: s.settings });
     return {
       createdAt: iso(new Date()),
@@ -125,6 +125,10 @@ var Demo = (function () {
       case 'saveSchool': upsert(s.schools, p); break;
       case 'deleteSchool': s.schools = s.schools.filter(function (t) { return t.id !== p.id; }); break;
       case 'saveSettings': for (var k in p) s.settings[k] = p[k]; break;
+      case 'createEvent':
+        s.extraEvents = s.extraEvents || [];
+        s.extraEvents.push({ title: p.title, calendar: p.calendar || 'Fun & Events', color: colorOf[p.calendar] || '#FCCBBD', start: p.start, end: p.end, allDay: false, planned: false, location: p.location || '' });
+        break;
       case 'previewPlan': var pv = makePlan(s); s.lastPlan = pv; s.applied = false; save(s); return pv;
       case 'applyPlan': s.lastPlan = makePlan(s); s.applied = true; break;
       case 'clearPlan': s.lastPlan = null; s.applied = false; break;

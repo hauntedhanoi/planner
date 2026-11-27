@@ -10,7 +10,7 @@
 
 var TAG = 'plannerBlock';
 var TASK_COLS = ['id', 'title', 'category', 'due', 'estMinutes', 'doneMinutes', 'priority', 'status', 'notes', 'link', 'school', 'createdAt', 'updatedAt'];
-var SCHOOL_COLS = ['id', 'name', 'system', 'round', 'deadline', 'status', 'portal', 'checklist', 'notes', 'updatedAt'];
+var SCHOOL_COLS = ['id', 'name', 'system', 'round', 'deadline', 'status', 'portal', 'checklist', 'notes', 'updatedAt', 'image'];
 var SKIP_CALENDARS = /holiday|ngày lễ|birthdays|sinh nhật|contacts/i;
 
 /* ---------- one-time setup ---------- */
@@ -19,7 +19,8 @@ function setup() {
   var ss = SpreadsheetApp.getActive();
   ensureSheet_(ss, 'Tasks', TASK_COLS);
   ensureSheet_(ss, 'Schools', SCHOOL_COLS);
-  var st = ensureSheet_(ss, 'Settings', ['key', 'value']);
+  ensureSheet_(ss, 'Settings', ['key', 'value']);
+  writeAbout_(ss);
   var s = readSettings_();
   if (!s.token) writeSetting_('token', Utilities.getUuid().replace(/-/g, '').slice(0, 16));
   var defaults = {
@@ -76,6 +77,7 @@ function route_(action, p) {
         for (var k in p) if (k !== 'token') writeSetting_(k, p[k]);
         syncTrigger_();
         return state_();
+      case 'createEvent': createEvent_(p); return state_();
       case 'previewPlan': return serializePlan_(computePlan_());
       case 'applyPlan': applyPlan_(); return state_();
       case 'clearPlan': clearPlannerBlocks_(new Date()); writeSetting_('lastPlan', ''); return state_();
@@ -129,6 +131,7 @@ function state_() {
 
   return {
     now: iso_(now),
+    sheetUrl: SpreadsheetApp.getActive().getUrl(),
     settings: settings,
     categories: cals.filter(function (c) { return !/classroom/.test(c.getId()); })
       .map(function (c) { return { name: c.getName(), color: c.getColor() }; }),
@@ -163,6 +166,26 @@ function weekStats_(cals, now) {
     out[key] = m;
   });
   return out;
+}
+
+/* ---------- events you add from the app ---------- */
+
+function createEvent_(p) {
+  if (!p.title || !p.start || !p.end) throw new Error('Thiếu tên hoặc giờ của sự kiện.');
+  var cal = null;
+  readableCalendars_().forEach(function (c) { if (!cal && c.getName() === p.calendar) cal = c; });
+  cal = cal || CalendarApp.getDefaultCalendar();
+  var start = new Date(p.start), end = new Date(p.end), opts = { location: p.location || '' };
+  var ev;
+  if (p.repeat === 'weekly') {
+    var rule = CalendarApp.newRecurrence().addWeeklyRule();
+    if (p.until) rule = rule.until(new Date(p.until));
+    ev = cal.createEventSeries(p.title, start, end, rule, opts);
+  } else {
+    ev = cal.createEvent(p.title, start, end, opts);
+  }
+  if (+p.remind > 0) { ev.removeAllReminders(); ev.addPopupReminder(+p.remind); }
+  return true;
 }
 
 /* ---------- planning ---------- */
@@ -247,6 +270,38 @@ function readableCalendars_() {
 }
 
 /* ---------- sheet helpers ---------- */
+
+/** A tab that explains the columns, so Claude (or you) can edit the sheet safely by hand. */
+function writeAbout_(ss) {
+  var sh = ss.getSheetByName('About') || ss.insertSheet('About');
+  sh.clear();
+  var rows = [
+    ['Planner data guide', ''],
+    ['', ''],
+    ['Tab Tasks', 'One row per task. Keep the header row as is.'],
+    ['id', 'Required. Short unique text, e.g. t-001.'],
+    ['title', 'What to do.'],
+    ['category', 'Exact name of one of your Google Calendars (School, IELTS, Apps, Chinese, Exercise, Fun & Events, CS…). Planned blocks go into that calendar.'],
+    ['due', 'Deadline as ISO text with timezone, e.g. 2026-12-01T14:59:00+07:00. Empty = no deadline.'],
+    ['estMinutes', 'Total minutes the task needs, e.g. 90.'],
+    ['doneMinutes', 'Minutes already done.'],
+    ['priority', '1 = high, 2 = normal, 3 = low.'],
+    ['status', 'todo or done.'],
+    ['notes / link / school', 'Free text, a URL, and the id of a row in Schools.'],
+    ['', ''],
+    ['Tab Schools', 'One row per university.'],
+    ['status', 'not started, in progress, submitted or decision.'],
+    ['deadline', 'ISO text with timezone, converted to Vietnam time.'],
+    ['checklist', 'JSON list, e.g. [{"label":"Personal statement","done":true},{"label":"Reference","done":false}]'],
+    ['image', 'Optional photo URL. Empty = the app finds a photo on Wikipedia.'],
+    ['', ''],
+    ['Rules', 'Never edit the token row in Settings. Never move or delete calendar events that are not tagged by the planner.']
+  ];
+  sh.getRange(1, 1, rows.length, 2).setValues(rows);
+  sh.getRange(1, 1).setFontWeight('bold').setFontSize(14);
+  sh.setColumnWidth(1, 170); sh.setColumnWidth(2, 720);
+}
+
 
 function ensureSheet_(ss, name, cols) {
   var sh = ss.getSheetByName(name) || ss.insertSheet(name);
