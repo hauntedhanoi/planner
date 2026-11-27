@@ -1,0 +1,316 @@
+/**
+ * Planner — Google Apps Script backend.
+ * Lives inside your own Google Sheet (Extensions → Apps Script). Your data never leaves your Google account.
+ *
+ * Sheets it uses:  Tasks · Schools · Settings
+ * Calendar:        reads every calendar you own; writes study blocks only when you press
+ *                  "Put on Calendar" in the app (or when you turn on auto-plan).
+ *                  Every block it writes is tagged, so it only ever moves or deletes its own blocks.
+ */
+
+var TAG = 'plannerBlock';
+var TASK_COLS = ['id', 'title', 'category', 'due', 'estMinutes', 'doneMinutes', 'priority', 'status', 'notes', 'link', 'school', 'createdAt', 'updatedAt'];
+var SCHOOL_COLS = ['id', 'name', 'system', 'round', 'deadline', 'status', 'portal', 'checklist', 'notes', 'updatedAt'];
+var SKIP_CALENDARS = /holiday|ngày lễ|birthdays|sinh nhật|contacts/i;
+
+/* ---------- one-time setup ---------- */
+
+function setup() {
+  var ss = SpreadsheetApp.getActive();
+  ensureSheet_(ss, 'Tasks', TASK_COLS);
+  ensureSheet_(ss, 'Schools', SCHOOL_COLS);
+  var st = ensureSheet_(ss, 'Settings', ['key', 'value']);
+  var s = readSettings_();
+  if (!s.token) writeSetting_('token', Utilities.getUuid().replace(/-/g, '').slice(0, 16));
+  var defaults = {
+    dayStart: '08:00', dayEnd: '23:00', weekendStart: '08:30', weekendEnd: '22:30',
+    minBlock: 30, maxBlock: 90, maxPerDay: 300, breakMinutes: 15, horizonDays: 7, urgentHours: 72,
+    autoPlan: 'false', fallbackCalendar: 'Study Plan', reminderMinutes: 10
+  };
+  for (var k in defaults) if (s[k] === undefined) writeSetting_(k, defaults[k]);
+  SpreadsheetApp.flush();
+  Logger.log('Token: ' + readSettings_().token + '  (also visible in the Settings sheet)');
+  return readSettings_().token;
+}
+
+function onOpen() {
+  SpreadsheetApp.getUi().createMenu('Planner')
+    .addItem('Plan now and put on Calendar', 'menuApply_')
+    .addItem('Remove planned blocks', 'menuClear_')
+    .addToUi();
+}
+function menuApply_() { var r = applyPlan_(); SpreadsheetApp.getActive().toast(r.blocks.length + ' blocks placed, ' + r.unplaced.length + ' tasks do not fit'); }
+function menuClear_() { var n = clearPlannerBlocks_(new Date()); SpreadsheetApp.getActive().toast(n + ' blocks removed'); }
+
+/* ---------- web API ---------- */
+
+function doGet() {
+  return ContentService.createTextOutput('Planner API is running. Open the planner app to use it.');
+}
+
+function doPost(e) {
+  var out;
+  try {
+    var req = JSON.parse(e.postData.contents || '{}');
+    var settings = readSettings_();
+    if (!settings.token || req.token !== String(settings.token)) throw new Error('Wrong access code. Copy it again from the Settings sheet.');
+    out = { ok: true, data: route_(req.action, req.payload || {}) };
+  } catch (err) {
+    out = { ok: false, error: String(err && err.message || err) };
+  }
+  return ContentService.createTextOutput(JSON.stringify(out)).setMimeType(ContentService.MimeType.JSON);
+}
+
+function route_(action, p) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    switch (action) {
+      case 'ping': return { pong: true };
+      case 'state': return state_();
+      case 'saveTask': upsert_('Tasks', TASK_COLS, p); return afterChange_();
+      case 'deleteTask': remove_('Tasks', p.id); return afterChange_();
+      case 'saveSchool': upsert_('Schools', SCHOOL_COLS, p); return state_();
+      case 'deleteSchool': remove_('Schools', p.id); return state_();
+      case 'saveSettings':
+        for (var k in p) if (k !== 'token') writeSetting_(k, p[k]);
+        syncTrigger_();
+        return state_();
+      case 'previewPlan': return serializePlan_(computePlan_());
+      case 'applyPlan': applyPlan_(); return state_();
+      case 'clearPlan': clearPlannerBlocks_(new Date()); writeSetting_('lastPlan', ''); return state_();
+      default: throw new Error('Unknown action: ' + action);
+    }
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function afterChange_() {
+  if (String(readSettings_().autoPlan) === 'true') applyPlan_();
+  return state_();
+}
+
+/* ---------- state ---------- */
+
+function state_() {
+  var now = new Date();
+  var settings = readSettings_();
+  delete settings.token;
+  var cals = readableCalendars_();
+  var from = startOfDay_(addDays_(now, -1));
+  var to = addDays_(startOfDay_(now), 15);
+  var events = [], classroom = [];
+
+  cals.forEach(function (c) {
+    var isClassroom = /classroom/.test(c.getId());
+    c.getEvents(from, to).forEach(function (ev) {
+      var allDay = ev.isAllDayEvent();
+      var title = ev.getTitle();
+      if (isClassroom) {
+        if (allDay && ev.getAllDayStartDate() >= startOfDay_(addDays_(now, -14))) {
+          classroom.push({ title: title.replace(/^Assignment:\s*/i, ''), course: c.getName(), due: iso_(endOfDay_(ev.getAllDayStartDate())), link: (ev.getDescription() || '').match(/https?:\/\/\S+/) ? ev.getDescription().match(/https?:\/\/\S+/)[0] : '' });
+        }
+        return;
+      }
+      events.push({
+        title: title,
+        calendar: c.getName(),
+        color: c.getColor(),
+        start: iso_(allDay ? ev.getAllDayStartDate() : ev.getStartTime()),
+        end: iso_(allDay ? ev.getAllDayEndDate() : ev.getEndTime()),
+        allDay: allDay,
+        planned: ev.getTag(TAG) === '1',
+        location: ev.getLocation() || ''
+      });
+    });
+  });
+  events.sort(function (a, b) { return a.start < b.start ? -1 : 1; });
+
+  return {
+    now: iso_(now),
+    settings: settings,
+    categories: cals.filter(function (c) { return !/classroom/.test(c.getId()); })
+      .map(function (c) { return { name: c.getName(), color: c.getColor() }; }),
+    tasks: readRows_('Tasks', TASK_COLS),
+    schools: readRows_('Schools', SCHOOL_COLS).map(function (s) {
+      try { s.checklist = s.checklist ? JSON.parse(s.checklist) : []; } catch (e) { s.checklist = []; }
+      return s;
+    }),
+    events: events,
+    classroom: classroom,
+    stats: weekStats_(cals, now),
+    lastPlan: settings.lastPlan ? safeJson_(settings.lastPlan) : null
+  };
+}
+
+/** Minutes spent per calendar, this week and last week (Mon–Sun), timed events only. */
+function weekStats_(cals, now) {
+  var monday = startOfDay_(addDays_(now, -((now.getDay() + 6) % 7)));
+  var ranges = { thisWeek: [monday, addDays_(monday, 7)], lastWeek: [addDays_(monday, -7), monday] };
+  var out = {};
+  Object.keys(ranges).forEach(function (key) {
+    var r = ranges[key], m = {};
+    cals.forEach(function (c) {
+      if (/classroom/.test(c.getId())) return;
+      var total = 0;
+      c.getEvents(r[0], r[1]).forEach(function (ev) {
+        if (ev.isAllDayEvent()) return;
+        total += (ev.getEndTime() - ev.getStartTime()) / 60000;
+      });
+      if (total > 0) m[c.getName()] = Math.round(total);
+    });
+    out[key] = m;
+  });
+  return out;
+}
+
+/* ---------- planning ---------- */
+
+function computePlan_() {
+  var now = new Date();
+  var s = readSettings_();
+  var horizon = addDays_(now, (+s.horizonDays || 7) + 1);
+  var busy = [];
+  readableCalendars_().forEach(function (c) {
+    if (/classroom/.test(c.getId())) return;
+    c.getEvents(now, horizon).forEach(function (ev) {
+      if (ev.isAllDayEvent()) return;
+      if (ev.getTag(TAG) === '1') return; // our own blocks get rebuilt
+      busy.push({ start: ev.getStartTime(), end: ev.getEndTime() });
+    });
+  });
+  var tasks = readRows_('Tasks', TASK_COLS);
+  return Scheduler.plan({ tasks: tasks, busy: busy, now: now, settings: s });
+}
+
+function applyPlan_() {
+  var now = new Date();
+  var s = readSettings_();
+  clearPlannerBlocks_(now);
+  var plan = computePlan_();
+  var byName = {};
+  readableCalendars_().forEach(function (c) { byName[c.getName()] = c; });
+  var fallback = byName[s.fallbackCalendar || 'Study Plan'] || CalendarApp.createCalendar(s.fallbackCalendar || 'Study Plan', { timeZone: Session.getScriptTimeZone() });
+  var reminder = +s.reminderMinutes || 10;
+
+  plan.blocks.forEach(function (b) {
+    var cal = byName[b.category] || fallback;
+    var ev = cal.createEvent(b.title, b.start, b.end, { description: 'Planned by your planner app. Edit the task in the app, not here — this block moves when you re-plan.' });
+    ev.setTag(TAG, '1');
+    ev.setTag('taskId', String(b.taskId));
+    ev.removeAllReminders();
+    ev.addPopupReminder(reminder);
+  });
+  writeSetting_('lastPlan', JSON.stringify(serializePlan_(plan)));
+  return plan;
+}
+
+function clearPlannerBlocks_(from) {
+  var n = 0;
+  var to = addDays_(from, 60);
+  readableCalendars_().forEach(function (c) {
+    if (/classroom/.test(c.getId())) return;
+    c.getEvents(from, to).forEach(function (ev) {
+      if (ev.getTag(TAG) === '1' && ev.getStartTime() >= from) { ev.deleteEvent(); n++; }
+    });
+  });
+  return n;
+}
+
+function serializePlan_(plan) {
+  return {
+    createdAt: iso_(new Date()),
+    blocks: plan.blocks.map(function (b) { return { taskId: b.taskId, title: b.title, category: b.category, start: iso_(b.start), end: iso_(b.end) }; }),
+    unplaced: plan.unplaced
+  };
+}
+
+/** Daily auto-plan at 06:00 when autoPlan is on. */
+function dailyPlan() {
+  if (String(readSettings_().autoPlan) === 'true') applyPlan_();
+}
+
+function syncTrigger_() {
+  var on = String(readSettings_().autoPlan) === 'true';
+  var existing = ScriptApp.getProjectTriggers().filter(function (t) { return t.getHandlerFunction() === 'dailyPlan'; });
+  if (on && !existing.length) ScriptApp.newTrigger('dailyPlan').timeBased().everyDays(1).atHour(6).create();
+  if (!on) existing.forEach(function (t) { ScriptApp.deleteTrigger(t); });
+}
+
+/* ---------- calendars ---------- */
+
+function readableCalendars_() {
+  return CalendarApp.getAllCalendars().filter(function (c) {
+    return !SKIP_CALENDARS.test(c.getName()) && !/#holiday@|#contacts@/.test(c.getId());
+  });
+}
+
+/* ---------- sheet helpers ---------- */
+
+function ensureSheet_(ss, name, cols) {
+  var sh = ss.getSheetByName(name) || ss.insertSheet(name);
+  if (sh.getLastRow() === 0) {
+    sh.getRange(1, 1, 1, cols.length).setValues([cols]).setFontWeight('bold');
+    sh.setFrozenRows(1);
+  }
+  sh.getRange(1, 1, sh.getMaxRows(), cols.length).setNumberFormat('@'); // keep dates as text
+  return sh;
+}
+
+function readRows_(name, cols) {
+  var sh = SpreadsheetApp.getActive().getSheetByName(name);
+  if (!sh || sh.getLastRow() < 2) return [];
+  var values = sh.getRange(2, 1, sh.getLastRow() - 1, cols.length).getValues();
+  return values.filter(function (r) { return r[0] !== '' && r[0] !== null; }).map(function (r) {
+    var o = {};
+    cols.forEach(function (c, i) { o[c] = r[i] instanceof Date ? iso_(r[i]) : r[i]; });
+    return o;
+  });
+}
+
+function upsert_(name, cols, obj) {
+  var sh = SpreadsheetApp.getActive().getSheetByName(name);
+  if (!obj.id) obj.id = Utilities.getUuid().slice(0, 8);
+  obj.updatedAt = iso_(new Date());
+  if (cols.indexOf('createdAt') > -1 && !obj.createdAt) obj.createdAt = obj.updatedAt;
+  if (obj.checklist && typeof obj.checklist !== 'string') obj.checklist = JSON.stringify(obj.checklist);
+  var row = cols.map(function (c) { return obj[c] === undefined || obj[c] === null ? '' : String(obj[c]); });
+  var ids = sh.getLastRow() > 1 ? sh.getRange(2, 1, sh.getLastRow() - 1, 1).getValues().map(function (r) { return String(r[0]); }) : [];
+  var i = ids.indexOf(String(obj.id));
+  if (i > -1) sh.getRange(i + 2, 1, 1, cols.length).setValues([row]);
+  else sh.appendRow(row);
+  return obj;
+}
+
+function remove_(name, id) {
+  var sh = SpreadsheetApp.getActive().getSheetByName(name);
+  if (sh.getLastRow() < 2) return;
+  var ids = sh.getRange(2, 1, sh.getLastRow() - 1, 1).getValues().map(function (r) { return String(r[0]); });
+  var i = ids.indexOf(String(id));
+  if (i > -1) sh.deleteRow(i + 2);
+}
+
+function readSettings_() {
+  var sh = SpreadsheetApp.getActive().getSheetByName('Settings');
+  var o = {};
+  if (!sh || sh.getLastRow() < 2) return o;
+  sh.getRange(2, 1, sh.getLastRow() - 1, 2).getValues().forEach(function (r) { if (r[0] !== '') o[r[0]] = r[1]; });
+  return o;
+}
+
+function writeSetting_(key, value) {
+  var sh = SpreadsheetApp.getActive().getSheetByName('Settings');
+  var keys = sh.getLastRow() > 1 ? sh.getRange(2, 1, sh.getLastRow() - 1, 1).getValues().map(function (r) { return r[0]; }) : [];
+  var i = keys.indexOf(key);
+  if (i > -1) sh.getRange(i + 2, 2).setValue(String(value));
+  else sh.appendRow([key, String(value)]);
+}
+
+/* ---------- date helpers ---------- */
+
+function iso_(d) { return Utilities.formatDate(d, Session.getScriptTimeZone(), "yyyy-MM-dd'T'HH:mm:ssXXX"); }
+function addDays_(d, n) { var x = new Date(d.getTime()); x.setDate(x.getDate() + n); return x; }
+function startOfDay_(d) { return new Date(d.getFullYear(), d.getMonth(), d.getDate()); }
+function endOfDay_(d) { return new Date(d.getFullYear(), d.getMonth(), d.getDate(), 23, 59); }
+function safeJson_(s) { try { return JSON.parse(s); } catch (e) { return null; } }

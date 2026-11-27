@@ -1,0 +1,116 @@
+// Runs Code.gs against fake SpreadsheetApp / CalendarApp. Run: TZ=Asia/Ho_Chi_Minh node tests/appsscript.mock.test.js
+const fs = require('fs');
+const vm = require('vm');
+const assert = require('assert');
+
+function makeSheet(name) {
+  const rows = [];
+  const sh = {
+    name, rows,
+    getLastRow: () => rows.length,
+    getMaxRows: () => 1000,
+    setFrozenRows() {},
+    getRange(r, c, nr = 1, nc = 1) {
+      return {
+        setValues(v) { v.forEach((row, i) => { rows[r - 1 + i] = rows[r - 1 + i] || []; row.forEach((x, j) => { rows[r - 1 + i][c - 1 + j] = x; }); }); return this; },
+        setValue(x) { rows[r - 1][c - 1] = x; return this; },
+        getValues() { const out = []; for (let i = 0; i < nr; i++) { const row = rows[r - 1 + i] || []; out.push(Array.from({ length: nc }, (_, j) => row[c - 1 + j] === undefined ? '' : row[c - 1 + j])); } return out; },
+        setFontWeight() { return this; }, setNumberFormat() { return this; }
+      };
+    },
+    appendRow(r) { rows.push(r.slice()); },
+    deleteRow(i) { rows.splice(i - 1, 1); }
+  };
+  return sh;
+}
+const sheets = {};
+const ss = { getSheetByName: (n) => sheets[n] || null, insertSheet: (n) => (sheets[n] = makeSheet(n)), toast() {} };
+
+function makeCal(id, name, color, events) {
+  return {
+    getId: () => id, getName: () => name, getColor: () => color,
+    getEvents(a, b) { return events.filter(e => e.start < b && e.end > a).map(wrap); },
+    createEvent(title, s, e) { const ev = { title, start: s, end: e, tags: {} }; events.push(ev); return wrap(ev); },
+    _events: events
+  };
+  function wrap(ev) {
+    return {
+      isAllDayEvent: () => !!ev.allDay, getTitle: () => ev.title, getStartTime: () => ev.start, getEndTime: () => ev.end,
+      getAllDayStartDate: () => ev.start, getAllDayEndDate: () => ev.end, getLocation: () => '', getDescription: () => ev.desc || '',
+      getTag: (k) => (ev.tags || {})[k] || null, setTag: (k, v) => { (ev.tags = ev.tags || {})[k] = v; },
+      removeAllReminders() {}, addPopupReminder() {},
+      deleteEvent() { const i = events.indexOf(ev); if (i > -1) events.splice(i, 1); }
+    };
+  }
+}
+const now = new Date();
+const at = (dd, h, m = 0) => new Date(now.getFullYear(), now.getMonth(), now.getDate() + dd, h, m);
+const school = makeCal('s@group', 'School', '#D7DBEF', [{ title: 'School', start: at(1, 7), end: at(1, 12) }]);
+const ielts = makeCal('i@group', 'IELTS', '#B2E1F7', [{ title: 'IELTS class', start: at(1, 13), end: at(1, 16) }]);
+const classroom = makeCal('classroom123@group.calendar.google.com', 'IELTS 2026', '#000', [{ title: 'Assignment: Speaking 24.11', allDay: true, start: at(-1, 0), end: at(0, 0), desc: 'https://classroom.google.com/c/x' }]);
+const holiday = makeCal('vi.vietnamese#holiday@group.v.calendar.google.com', 'Ngày lễ ở Việt Nam', '#0f0', []);
+const created = [];
+
+const ctx = {
+  SpreadsheetApp: { getActive: () => ss, flush() {}, getUi: () => ({ createMenu: () => ({ addItem() { return this; }, addToUi() {} }) }) },
+  CalendarApp: { getAllCalendars: () => [school, ielts, classroom, holiday], createCalendar: (n) => { const c = makeCal('new@group', n, '#ccc', []); created.push(c); return c; } },
+  Utilities: {
+    getUuid: () => Math.random().toString(16).slice(2) + Math.random().toString(16).slice(2) + '-x-y',
+    formatDate: (d) => d.toISOString()
+  },
+  Session: { getScriptTimeZone: () => 'Asia/Ho_Chi_Minh' },
+  Logger: { log() {} },
+  LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
+  ContentService: { MimeType: { JSON: 'json' }, createTextOutput: (s) => ({ body: s, setMimeType() { return this; } }) },
+  ScriptApp: { getProjectTriggers: () => [], newTrigger: () => ({ timeBased: () => ({ everyDays: () => ({ atHour: () => ({ create() {} }) }) }) }), deleteTrigger() {} },
+  console
+};
+vm.createContext(ctx);
+vm.runInContext(fs.readFileSync(__dirname + '/../apps-script/Scheduler.gs', 'utf8'), ctx);
+vm.runInContext(fs.readFileSync(__dirname + '/../apps-script/Code.gs', 'utf8'), ctx);
+
+const token = vm.runInContext('setup()', ctx);
+assert(token && token.length === 16, 'token created');
+const post = (action, payload, tk = token) => JSON.parse(vm.runInContext('doPost', ctx)({ postData: { contents: JSON.stringify({ token: tk, action, payload }) } }).body);
+
+assert.strictEqual(post('ping', {}, 'wrong').ok, false, 'wrong token rejected');
+let r = post('state');
+assert(r.ok, r.error);
+assert.deepStrictEqual(r.data.categories.map(c => c.name), ['School', 'IELTS'], 'classroom + holiday hidden from categories');
+assert.strictEqual(r.data.classroom.length, 1);
+assert.strictEqual(r.data.classroom[0].title, 'Speaking 24.11');
+assert(!('token' in r.data.settings), 'token never sent back');
+
+r = post('saveTask', { title: 'IELTS homework', category: 'IELTS', due: at(2, 21).toISOString(), estMinutes: 90, priority: 1, status: 'todo' });
+assert(r.ok, r.error); assert.strictEqual(r.data.tasks.length, 1);
+const id = r.data.tasks[0].id;
+r = post('saveTask', Object.assign({}, r.data.tasks[0], { title: 'IELTS homework v2' }));
+assert.strictEqual(r.data.tasks.length, 1, 'upsert, not duplicate');
+assert.strictEqual(r.data.tasks[0].title, 'IELTS homework v2');
+post('saveTask', { title: 'No category task', due: at(3, 12).toISOString(), estMinutes: 30, priority: 2, status: 'todo' });
+
+r = post('previewPlan');
+assert(r.ok, r.error); assert(r.data.blocks.length >= 2, 'blocks planned');
+assert.strictEqual(ielts._events.filter(e => e.tags && e.tags.plannerBlock).length, 0, 'preview writes nothing');
+
+r = post('applyPlan');
+assert(r.ok, r.error);
+const placed = ielts._events.filter(e => e.tags && e.tags.plannerBlock === '1');
+assert(placed.length >= 1, 'block written into the IELTS calendar');
+assert.strictEqual(created.length, 1, 'fallback Study Plan calendar created for uncategorised task');
+const before = ielts._events.length;
+r = post('applyPlan');
+assert.strictEqual(ielts._events.length, before, 're-plan replaces, never duplicates');
+assert(ielts._events.some(e => e.title === 'IELTS class'), 'fixed events untouched');
+
+r = post('saveSchool', { name: 'Test U', status: 'in progress', checklist: [{ label: 'PS', done: true }, { label: 'Refs', done: false }] });
+assert(r.ok, r.error); assert.strictEqual(r.data.schools[0].checklist.length, 2);
+
+r = post('deleteTask', { id });
+assert.strictEqual(r.data.tasks.length, 1);
+r = post('clearPlan');
+assert.strictEqual(ielts._events.filter(e => e.tags && e.tags.plannerBlock).length, 0, 'clear removes our blocks');
+assert(ielts._events.some(e => e.title === 'IELTS class'));
+r = post('saveSettings', { autoPlan: 'true', token: 'hacked' });
+assert.strictEqual(vm.runInContext('readSettings_().token', ctx), token, 'token cannot be changed via API');
+console.log('Apps Script mock tests passed');
