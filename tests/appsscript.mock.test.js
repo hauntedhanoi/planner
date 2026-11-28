@@ -122,4 +122,12 @@ assert(r.ok, r.error); assert(school._events.some(e => e.title === 'Weekly thing
 assert.strictEqual(post('createEvent', { title: '' }).ok, false, 'missing fields rejected');
 assert(r.data.sheetUrl, 'sheet url in state');
 assert(sheets.About && sheets.About.rows.length > 10, 'About tab written');
+// Sheets turns "08:00" into a Date and "false" into a boolean: settings must still read back as text
+const st = sheets.Settings.rows; const di = st.findIndex(r => r[0] === 'dayStart'); st[di][1] = new Date(1899, 11, 30, 8, 0);
+const ai = st.findIndex(r => r[0] === 'autoPlan'); st[ai][1] = false;
+ctx.Utilities.formatDate = (d, tz, f) => f === 'HH:mm' ? String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0') : d.toISOString();
+const rs = vm.runInContext('readSettings_()', ctx);
+assert.strictEqual(rs.dayStart, '08:00'); assert.strictEqual(rs.autoPlan, 'false');
+r = post('saveTask', { title: 'Plan me', category: 'IELTS', due: at(3, 21).toISOString(), estMinutes: 60, priority: 1, status: 'todo' });
+assert(post('previewPlan').data.blocks.length > 0, 'plans with Date-typed settings');
 console.log('Apps Script mock tests passed');

@@ -357,7 +357,14 @@ function readSettings_() {
   var sh = SpreadsheetApp.getActive().getSheetByName('Settings');
   var o = {};
   if (!sh || sh.getLastRow() < 2) return o;
-  sh.getRange(2, 1, sh.getLastRow() - 1, 2).getValues().forEach(function (r) { if (r[0] !== '') o[r[0]] = r[1]; });
+  sh.getRange(2, 1, sh.getLastRow() - 1, 2).getValues().forEach(function (r) {
+    if (r[0] === '') return;
+    var v = r[1];
+    // Sheets turns "08:00" into a time and "false" into a boolean; give them back as text
+    if (v && typeof v === 'object' && typeof v.getHours === 'function') v = Utilities.formatDate(v, Session.getScriptTimeZone(), 'HH:mm');
+    else if (typeof v === 'boolean') v = v ? 'true' : 'false';
+    o[r[0]] = v;
+  });
   return o;
 }
 
@@ -365,8 +372,8 @@ function writeSetting_(key, value) {
   var sh = SpreadsheetApp.getActive().getSheetByName('Settings');
   var keys = sh.getLastRow() > 1 ? sh.getRange(2, 1, sh.getLastRow() - 1, 1).getValues().map(function (r) { return r[0]; }) : [];
   var i = keys.indexOf(key);
-  if (i > -1) sh.getRange(i + 2, 2).setValue(String(value));
-  else sh.appendRow([key, String(value)]);
+  if (i > -1) sh.getRange(i + 2, 2).setNumberFormat('@').setValue(String(value));
+  else { sh.appendRow([key, String(value)]); sh.getRange(sh.getLastRow(), 2).setNumberFormat('@'); }
 }
 
 /* ---------- date helpers ---------- */
