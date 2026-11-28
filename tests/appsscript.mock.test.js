@@ -32,12 +32,13 @@ function makeCal(id, name, color, events) {
     getId: () => id, getName: () => name, isMyPrimaryCalendar: () => false, getColor: () => color,
     getEvents(a, b) { return events.filter(e => e.start < b && e.end > a).map(wrap); },
     createEvent(title, s, e) { const ev = { title, start: s, end: e, tags: {} }; events.push(ev); return wrap(ev); },
+    createAllDayEvent(title, day) { const ev = { title, start: day, end: new Date(day.getTime() + 864e5), allDay: true, tags: {} }; events.push(ev); return wrap(ev); },
     createEventSeries(title, s, e, rule) { const ev = { title, start: s, end: e, tags: {}, series: rule }; events.push(ev); return wrap(ev); },
     _events: events
   };
   function wrap(ev) {
     return {
-      isAllDayEvent: () => !!ev.allDay, getTitle: () => ev.title, getStartTime: () => ev.start, getEndTime: () => ev.end,
+      getId: () => ev.id || ('ev' + events.indexOf(ev) + '@x'), isAllDayEvent: () => !!ev.allDay, getTitle: () => ev.title, getStartTime: () => ev.start, getEndTime: () => ev.end,
       getAllDayStartDate: () => ev.start, getAllDayEndDate: () => ev.end, getLocation: () => '', getDescription: () => ev.desc || '',
       getTag: (k) => (ev.tags || {})[k] || null, setTag: (k, v) => { (ev.tags = ev.tags || {})[k] = v; },
       removeAllReminders() {}, addPopupReminder() {},
@@ -49,7 +50,7 @@ const now = new Date();
 const at = (dd, h, m = 0) => new Date(now.getFullYear(), now.getMonth(), now.getDate() + dd, h, m);
 const school = makeCal('s@group', 'School', '#D7DBEF', [{ title: 'School', start: at(1, 7), end: at(1, 12) }]);
 const ielts = makeCal('i@group', 'IELTS', '#B2E1F7', [{ title: 'IELTS class', start: at(1, 13), end: at(1, 16) }]);
-const classroom = makeCal('classroom123@group.calendar.google.com', 'IELTS 2026', '#000', [{ title: 'Assignment: Speaking 24.11', allDay: true, start: at(-1, 0), end: at(0, 0), desc: 'https://classroom.google.com/c/x' }]);
+const classroom = makeCal('classroom123@group.calendar.google.com', 'IELTS 2026', '#000', [{ id: 'aaa@google.com', title: 'Assignment: Speaking 24.11', allDay: true, start: at(-1, 0), end: at(0, 0), desc: 'https://classroom.google.com/c/x' }, { id: 'bbb@google.com', title: 'Assignment: Writing 28.11', allDay: true, start: at(2, 0), end: at(3, 0), desc: 'https://classroom.google.com/c/y' }]);
 const holiday = makeCal('vi.vietnamese#holiday@group.v.calendar.google.com', 'Ngày lễ ở Việt Nam', '#0f0', []);
 const created = [];
 
@@ -64,7 +65,7 @@ const ctx = {
   Logger: { log() {} },
   LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
   ContentService: { MimeType: { JSON: 'json' }, createTextOutput: (s) => ({ body: s, setMimeType() { return this; } }) },
-  ScriptApp: { getProjectTriggers: () => [], newTrigger: () => ({ timeBased: () => ({ everyDays: () => ({ atHour: () => ({ create() {} }) }) }) }), deleteTrigger() {} },
+  ScriptApp: { getProjectTriggers: () => [], newTrigger: () => ({ timeBased: () => ({ everyDays: () => ({ atHour: () => ({ create() {} }) }), everyHours: () => ({ create() {} }) }) }), deleteTrigger() {} },
   console
 };
 vm.createContext(ctx);
@@ -79,16 +80,27 @@ assert.strictEqual(post('ping', {}, 'wrong').ok, false, 'wrong token rejected');
 let r = post('state');
 assert(r.ok, r.error);
 assert.deepStrictEqual(r.data.categories.map(c => c.name), ['School', 'IELTS'], 'classroom + holiday hidden from categories');
-assert.strictEqual(r.data.classroom.length, 1);
+assert.strictEqual(r.data.classroom.length, 2);
+const crTasks = r.data.tasks.filter(t => /^cr-/.test(t.id));
+assert.strictEqual(crTasks.length, 2, 'classroom assignments became tasks');
+assert(crTasks.every(t => t.category === 'IELTS' && t.title.startsWith('IELTS: ')));
+assert.strictEqual(ielts._events.filter(e => e.tags && e.tags.classroomId).length, 1, 'only future deadline written to IELTS calendar');
+const again = post('state');
+assert.strictEqual(again.data.tasks.filter(t => /^cr-/.test(t.id)).length, 2, 'sync does not duplicate tasks');
+assert.strictEqual(ielts._events.filter(e => e.tags && e.tags.classroomId).length, 1, 'sync does not duplicate events');
+// a task marked done stays done after another sync
+post('saveTask', Object.assign({}, crTasks[0], { status: 'done' }));
+assert.strictEqual(post('state').data.tasks.find(t => t.id === crTasks[0].id).status, 'done');
 assert.strictEqual(r.data.classroom[0].title, 'Speaking 24.11');
 assert(!('token' in r.data.settings), 'token never sent back');
 
 r = post('saveTask', { title: 'IELTS homework', category: 'IELTS', due: at(2, 21).toISOString(), estMinutes: 90, priority: 1, status: 'todo' });
-assert(r.ok, r.error); assert.strictEqual(r.data.tasks.length, 1);
-const id = r.data.tasks[0].id;
-r = post('saveTask', Object.assign({}, r.data.tasks[0], { title: 'IELTS homework v2' }));
-assert.strictEqual(r.data.tasks.length, 1, 'upsert, not duplicate');
-assert.strictEqual(r.data.tasks[0].title, 'IELTS homework v2');
+assert(r.ok, r.error); assert.strictEqual(r.data.tasks.filter(t => !/^cr-/.test(t.id)).length, 1);
+const mine = () => r.data.tasks.filter(t => !/^cr-/.test(t.id));
+const id = mine()[0].id;
+r = post('saveTask', Object.assign({}, mine()[0], { title: 'IELTS homework v2' }));
+assert.strictEqual(mine().length, 1, 'upsert, not duplicate');
+assert.strictEqual(mine()[0].title, 'IELTS homework v2');
 post('saveTask', { title: 'No category task', due: at(3, 12).toISOString(), estMinutes: 30, priority: 2, status: 'todo' });
 
 r = post('previewPlan');
@@ -109,7 +121,7 @@ r = post('saveSchool', { name: 'Test U', status: 'in progress', checklist: [{ la
 assert(r.ok, r.error); assert.strictEqual(r.data.schools[0].checklist.length, 2);
 
 r = post('deleteTask', { id });
-assert.strictEqual(r.data.tasks.length, 1);
+assert.strictEqual(mine().length, 1);
 r = post('clearPlan');
 assert.strictEqual(ielts._events.filter(e => e.tags && e.tags.plannerBlock).length, 0, 'clear removes our blocks');
 assert(ielts._events.some(e => e.title === 'IELTS class'));

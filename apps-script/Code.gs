@@ -68,7 +68,8 @@ function route_(action, p) {
   try {
     switch (action) {
       case 'ping': return { pong: true };
-      case 'state': return state_();
+      case 'state': syncClassroom_(); ensureHourly_(); return state_();
+      case 'syncClassroom': return { added: syncClassroom_() };
       case 'saveTask': upsert_('Tasks', TASK_COLS, p); return afterChange_();
       case 'deleteTask': remove_('Tasks', p.id); return afterChange_();
       case 'saveSchool': upsert_('Schools', SCHOOL_COLS, p); return state_();
@@ -166,6 +167,60 @@ function weekStats_(cals, now) {
     out[key] = m;
   });
   return out;
+}
+
+/* ---------- Google Classroom (IELTS) → tasks + IELTS calendar ---------- */
+
+var CLASSROOM_MATCH = /ielts/i;   // which Classroom courses to copy
+
+/**
+ * Every assignment from an IELTS Classroom course becomes:
+ *   - a task in the Tasks sheet (once, never overwritten, so your ticks stay), and
+ *   - an all-day "Hạn: …" event in your IELTS calendar, tagged so it is never duplicated.
+ * Returns how many new tasks were added.
+ */
+function syncClassroom_() {
+  var now = new Date(), added = 0;
+  var cals = readableCalendars_();
+  var target = null;
+  cals.forEach(function (c) { if (!target && calName_(c) === 'IELTS') target = c; });
+  var tasks = readRows_('Tasks', TASK_COLS);
+  var seen = {};
+  tasks.forEach(function (t) { if (t.link) seen[String(t.link)] = 1; seen[String(t.id)] = 1; });
+  var tagged = {};
+  if (target) target.getEvents(addDays_(now, -30), addDays_(now, 120)).forEach(function (ev) { var k = ev.getTag('classroomId'); if (k) tagged[k] = 1; });
+
+  cals.forEach(function (c) {
+    if (!/classroom/.test(c.getId()) || !CLASSROOM_MATCH.test(c.getName())) return;
+    c.getEvents(addDays_(now, -14), addDays_(now, 120)).forEach(function (ev) {
+      if (!ev.isAllDayEvent()) return;
+      var title = ev.getTitle().replace(/^Assignment:\s*/i, '').trim();
+      var key = 'cr-' + ev.getId().split('@')[0].slice(0, 12);
+      var m = (ev.getDescription() || '').match(/https?:\/\/\S+/);
+      var link = m ? m[0] : '';
+      var day = ev.getAllDayStartDate();
+      var due = new Date(day.getFullYear(), day.getMonth(), day.getDate(), 23, 59);
+      if (!seen[key] && !(link && seen[link])) {
+        upsert_('Tasks', TASK_COLS, { id: key, title: 'IELTS: ' + title, category: 'IELTS', due: iso_(due), estMinutes: 45, doneMinutes: 0, priority: 1, status: 'todo', notes: 'Tự thêm từ ' + c.getName(), link: link, school: '' });
+        seen[key] = 1; added++;
+      }
+      if (target && !tagged[key] && due >= startOfDay_(now)) {
+        var e2 = target.createAllDayEvent('Hạn: ' + title, day, { description: (link ? link + '\n' : '') + 'Tự thêm từ Google Classroom (' + c.getName() + ')' });
+        e2.setTag('classroomId', key);
+        e2.removeAllReminders();
+        e2.addPopupReminder(15 * 60); // 9:00 sáng hôm trước ngày hạn
+        tagged[key] = 1;
+      }
+    });
+  });
+  return added;
+}
+
+/** Hourly background sync, so new Classroom work shows up even when the app is closed. */
+function hourlySync() { syncClassroom_(); }
+function ensureHourly_() {
+  var has = ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === 'hourlySync'; });
+  if (!has) ScriptApp.newTrigger('hourlySync').timeBased().everyHours(1).create();
 }
 
 /* ---------- events you add from the app ---------- */
