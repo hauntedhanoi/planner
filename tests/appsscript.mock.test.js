@@ -29,7 +29,7 @@ const ss = { getSheetByName: (n) => sheets[n] || null, insertSheet: (n) => (shee
 
 function makeCal(id, name, color, events) {
   return {
-    getId: () => id, getName: () => name, getColor: () => color,
+    getId: () => id, getName: () => name, isMyPrimaryCalendar: () => false, getColor: () => color,
     getEvents(a, b) { return events.filter(e => e.start < b && e.end > a).map(wrap); },
     createEvent(title, s, e) { const ev = { title, start: s, end: e, tags: {} }; events.push(ev); return wrap(ev); },
     createEventSeries(title, s, e, rule) { const ev = { title, start: s, end: e, tags: {}, series: rule }; events.push(ev); return wrap(ev); },

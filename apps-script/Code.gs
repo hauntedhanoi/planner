@@ -89,7 +89,7 @@ function route_(action, p) {
 }
 
 function afterChange_() {
-  if (String(readSettings_().autoPlan) === 'true') applyPlan_();
+  if (isOn_(readSettings_().autoPlan)) applyPlan_();
   return state_();
 }
 
@@ -117,7 +117,7 @@ function state_() {
       }
       events.push({
         title: title,
-        calendar: c.getName(),
+        calendar: calName_(c),
         color: c.getColor(),
         start: iso_(allDay ? ev.getAllDayStartDate() : ev.getStartTime()),
         end: iso_(allDay ? ev.getAllDayEndDate() : ev.getEndTime()),
@@ -134,7 +134,7 @@ function state_() {
     sheetUrl: SpreadsheetApp.getActive().getUrl(),
     settings: settings,
     categories: cals.filter(function (c) { return !/classroom/.test(c.getId()); })
-      .map(function (c) { return { name: c.getName(), color: c.getColor() }; }),
+      .map(function (c) { return { name: calName_(c), color: c.getColor() }; }),
     tasks: readRows_('Tasks', TASK_COLS),
     schools: readRows_('Schools', SCHOOL_COLS).map(function (s) {
       try { s.checklist = s.checklist ? JSON.parse(s.checklist) : []; } catch (e) { s.checklist = []; }
@@ -161,7 +161,7 @@ function weekStats_(cals, now) {
         if (ev.isAllDayEvent()) return;
         total += (ev.getEndTime() - ev.getStartTime()) / 60000;
       });
-      if (total > 0) m[c.getName()] = Math.round(total);
+      if (total > 0) m[calName_(c)] = Math.round(total);
     });
     out[key] = m;
   });
@@ -173,7 +173,7 @@ function weekStats_(cals, now) {
 function createEvent_(p) {
   if (!p.title || !p.start || !p.end) throw new Error('Thiếu tên hoặc giờ của sự kiện.');
   var cal = null;
-  readableCalendars_().forEach(function (c) { if (!cal && c.getName() === p.calendar) cal = c; });
+  readableCalendars_().forEach(function (c) { if (!cal && calName_(c) === p.calendar) cal = c; });
   cal = cal || CalendarApp.getDefaultCalendar();
   var start = new Date(p.start), end = new Date(p.end), opts = { location: p.location || '' };
   var ev;
@@ -213,7 +213,7 @@ function applyPlan_() {
   clearPlannerBlocks_(now);
   var plan = computePlan_();
   var byName = {};
-  readableCalendars_().forEach(function (c) { byName[c.getName()] = c; });
+  readableCalendars_().forEach(function (c) { byName[calName_(c)] = c; });
   var fallback = byName[s.fallbackCalendar || 'Study Plan'] || CalendarApp.createCalendar(s.fallbackCalendar || 'Study Plan', { timeZone: Session.getScriptTimeZone() });
   var reminder = +s.reminderMinutes || 10;
 
@@ -251,17 +251,24 @@ function serializePlan_(plan) {
 
 /** Daily auto-plan at 06:00 when autoPlan is on. */
 function dailyPlan() {
-  if (String(readSettings_().autoPlan) === 'true') applyPlan_();
+  if (isOn_(readSettings_().autoPlan)) applyPlan_();
 }
 
 function syncTrigger_() {
-  var on = String(readSettings_().autoPlan) === 'true';
+  var on = isOn_(readSettings_().autoPlan);
   var existing = ScriptApp.getProjectTriggers().filter(function (t) { return t.getHandlerFunction() === 'dailyPlan'; });
   if (on && !existing.length) ScriptApp.newTrigger('dailyPlan').timeBased().everyDays(1).atHour(6).create();
   if (!on) existing.forEach(function (t) { ScriptApp.deleteTrigger(t); });
 }
 
 /* ---------- calendars ---------- */
+
+/** Display name: the primary calendar is called by your email, show "Cá nhân" instead. */
+function calName_(c) {
+  try { if (c.isMyPrimaryCalendar()) return 'Cá nhân'; } catch (e) {}
+  return c.getName();
+}
+function isOn_(v) { return /^true$/i.test(String(v)); }
 
 function readableCalendars_() {
   return CalendarApp.getAllCalendars().filter(function (c) {
