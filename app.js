@@ -171,32 +171,33 @@
       hero = '<article class="hero" style="' + vars(top.category) + '">' +
         '<div class="hero-art">' + (cover ? '<img src="' + cover + '" alt="">' : art(top.id, top.category)) + '</div>' +
         '<div class="hero-glass">' +
-          '<p class="hero-kicker">' + (blk ? 'Đã xếp lúc ' + hhmm(blk.start) + ', ' + dateShort(blk.start) : 'Làm việc này trước') + '</p>' +
+          (blk ? '<p class="hero-kicker">' + hhmm(blk.start) + ', ' + dateShort(blk.start) + '</p>' : '') +
           '<h2 class="hero-title">' + esc(top.title) + '</h2>' +
-          '<div class="hero-meta">' + tag(top.category) + '<span class="' + (cd.over ? 'late' : '') + '">' + esc(cd.text) + '</span><span>cần ' + hours(left) + '</span></div>' +
+          '<div class="hero-meta">' + tag(top.category) + '<span class="' + (cd.over ? 'late' : '') + '">' + esc(cd.text) + '</span></div>' +
           '<div class="hero-actions"><button class="btn" data-action="done" data-id="' + esc(top.id) + '">Xong</button>' +
             (left > 30 ? '<button class="btn soft" data-action="progress" data-id="' + esc(top.id) + '">+30 phút</button>' : '') +
             '<button class="btn soft" data-action="edit-task" data-id="' + esc(top.id) + '">Sửa</button></div>' +
         '</div></article>';
     } else {
       hero = '<article class="hero hero-empty" style="' + vars('') + '"><div class="hero-art">' + (cover ? '<img src="' + cover + '" alt="">' : art('empty', (S.categories[0] || {}).name)) + '</div>' +
-        '<div class="hero-glass"><p class="hero-kicker">Không còn việc nào mở</p><h2 class="hero-title">Bấm + để thêm deadline</h2></div></article>';
+        '<div class="hero-glass"><h2 class="hero-title">Hết việc 🎉</h2></div></article>';
     }
 
     var todays = (S.events || []).filter(function (e) { return !e.allDay && sameDay(e.start, now); });
     var allDay = (S.events || []).filter(function (e) { return e.allDay && sameDay(e.start, now); });
-    var agenda = '<section><div class="sec-head"><h3 class="sec-title">Lịch hôm nay</h3><span class="row-sub">' + todays.length + ' mục</span></div>' + daybar(todays, now);
-    if (!todays.length && !allDay.length) agenda += '<p class="empty">Hôm nay trống lịch.</p>';
+    var agenda = '<section><div class="sec-head"><h3 class="sec-title">Lịch</h3></div>' + daybar(todays, now);
+    todays = todays.filter(function (e) { return d(e.end) >= now; });
+    if (!todays.length && !allDay.length) agenda += '';
     else {
       agenda += '<ul class="agenda">' + allDay.map(function (e) { return agendaRow(e, 'Cả ngày', ''); }).join('') +
         todays.map(function (e) { return agendaRow(e, hhmm(e.start), d(e.end) < now ? 'past' : (d(e.start) <= now ? 'now' : '')); }).join('') + '</ul>';
     }
     agenda += '</section>';
 
-    var rest = ranked.slice(1, 6);
+    var rest = ranked.slice(1, 5);
     var next = rest.length ? '<section><div class="sec-head"><h3 class="sec-title">Tiếp theo</h3><button class="sec-link" data-tab-go="deadlines">Tất cả</button></div><ul class="rows">' + rest.map(taskRow).join('') + '</ul></section>' : '';
     var missing = classroomMissing();
-    var cr = missing.length ? '<section><div class="sec-head"><h3 class="sec-title">Classroom</h3><span class="row-sub">' + missing.length + ' bài chưa có trong danh sách</span></div><ul class="rows">' + missing.slice(0, 3).map(classroomRow).join('') + '</ul></section>' : '';
+    var cr = missing.length ? '<section><div class="sec-head"><h3 class="sec-title">Classroom</h3></div><ul class="rows">' + missing.slice(0, 3).map(classroomRow).join('') + '</ul></section>' : '';
 
     return '<div class="cols"><div class="col">' + hero + agenda + '</div><div class="col">' + next + cr + '</div></div>';
   }
@@ -227,7 +228,7 @@
     var done = t.status === 'done';
     return '<li class="row' + (done ? ' done' : '') + '" style="' + vars(t.category) + '">' + badge(t.due, done) +
       '<div class="row-main"><button class="row-open" data-action="edit-task" data-id="' + esc(t.id) + '"><span class="row-title">' + esc(t.title) + '</span></button>' +
-      '<div class="row-sub">' + (t.category ? esc(t.category) + ', ' : '') + (t.due ? dateShort(t.due) + ' ' + hhmm(t.due) : 'không hạn') + (!done ? ', cần ' + hours(Scheduler.remainingMinutes(t)) : '') + '</div></div>' +
+      '<div class="row-sub">' + (t.due ? dateShort(t.due) + ', ' + hhmm(t.due) : '') + '</div></div>' +
       '<button class="check" data-action="' + (done ? 'undone' : 'done') + '" data-id="' + esc(t.id) + '" aria-label="' + (done ? 'Mở lại' : 'Đánh dấu xong') + '">' + CHECK_SVG + '</button></li>';
   }
 
@@ -267,8 +268,7 @@
     var any = false;
     groups.forEach(function (g) {
       if (!g.items.length) return; any = true;
-      var mins = g.items.reduce(function (s, t) { return s + Scheduler.remainingMinutes(t); }, 0);
-      list += '<h3 class="group ' + (g.key === 'overdue' ? 'overdue' : '') + '"><span>' + g.name + '</span><span>' + hours(mins) + '</span></h3><ul class="rows">' + g.items.map(taskRow).join('') + '</ul>';
+      list += '<h3 class="group ' + (g.key === 'overdue' ? 'overdue' : '') + '"><span>' + g.name + '</span><span>' + g.items.length + '</span></h3><ul class="rows">' + g.items.map(taskRow).join('') + '</ul>';
     });
     if (!any) list += '<p class="empty">Hết deadline. Bấm + để thêm.</p>';
     list += '</section>';
@@ -309,17 +309,15 @@
         '<div class="school-img" style="' + tint + '">' + (img ? '<img src="' + esc(img) + '" alt="" loading="lazy">' : '<span class="mono">' + esc(String(s.name).trim().charAt(0)) + '</span>') + '</div>' +
         '<div><h3 class="school-name">' + esc(s.name) + '</h3>' +
           '<div class="school-line"><span class="status ' + (STATUS_CLS[s.status] || '') + '">' + esc(STATUS[s.status] || 'Chưa rõ') + '</span>' +
-            '<span>' + esc([s.system, s.round].filter(Boolean).join(', ')) + '</span>' +
-            (s.deadline ? '<span class="' + (!finished && cd.over ? 'late' : '') + '">' + dateShort(s.deadline) + (finished ? '' : ', ' + cd.text.toLowerCase()) + '</span>' : '') + '</div>' +
+            (s.deadline && !finished ? '<span class="' + (cd.over ? 'late' : '') + '">' + dateShort(s.deadline) + ', ' + cd.text.toLowerCase() + '</span>' : '') + '</div>' +
           (items.length ? '<div class="bar"><i style="width:' + Math.round(doneN / items.length * 100) + '%"></i></div>' : '') +
           (open ? '<ul class="checklist">' + items.map(function (it, i) {
               return '<li class="' + (it.done ? 'done' : '') + '"><button class="check" data-action="toggle-item" data-id="' + esc(s.id) + '" data-i="' + i + '" aria-label="' + esc(it.label) + '">' + CHECK_SVG + '</button><span>' + esc(it.label) + '</span></li>';
             }).join('') + '</ul>' + (s.notes ? '<p class="help">' + esc(s.notes) + '</p>' : '')
-            : (missing.length ? '<p class="school-miss">Thiếu ' + esc(missing.slice(0, 2).join(', ')) + (missing.length > 2 ? ' +' + (missing.length - 2) : '') + '</p>' : (items.length ? '<p class="school-miss">Đủ hồ sơ</p>' : ''))) +
-          '<div class="school-actions"><button class="btn small soft" data-action="toggle-school" data-id="' + esc(s.id) + '">' + (open ? 'Thu gọn' : 'Checklist ' + doneN + '/' + items.length) + '</button>' +
+            : '') +
+          (finished ? '' : '<div class="school-actions">' + (items.length ? '<button class="btn small soft" data-action="toggle-school" data-id="' + esc(s.id) + '">' + (open ? 'Thu gọn' : doneN + '/' + items.length) + '</button>' : '') +
             '<button class="btn small soft" data-action="edit-school" data-id="' + esc(s.id) + '">Sửa</button>' +
-            '<button class="btn small soft" data-action="task-for-school" data-id="' + esc(s.id) + '">+ Việc</button>' +
-            (s.portal ? '<a class="btn small soft" href="' + esc(s.portal) + '" target="_blank" rel="noopener">Portal</a>' : '') + '</div>' +
+            (s.portal ? '<a class="btn small soft" href="' + esc(s.portal) + '" target="_blank" rel="noopener">Portal</a>' : '') + '</div>') +
         '</div></article>';
     }).join('') + '</div>';
     return html + '<button class="btn line" data-action="new-school">Thêm trường</button>';
@@ -332,18 +330,18 @@
     var sum = function (o) { return Object.keys(o).reduce(function (s, k) { return s + o[k]; }, 0); };
     var max = Math.max.apply(null, names.map(function (n) { return Math.max(a[n] || 0, b[n] || 0); }).concat([1]));
     var ta = sum(a), tb = sum(b);
-    var time = '<section><div class="sec-head"><h3 class="sec-title">Thời gian trên lịch</h3></div>' +
-      '<p class="total">' + hoursShort(ta) + '<small>tuần này, tuần trước ' + hoursShort(tb) + '</small></p>' +
+    var time = '<section><div class="sec-head"><h3 class="sec-title">Thời gian</h3></div>' +
+      '<p class="total">' + hoursShort(ta) + '<small>tuần trước ' + hoursShort(tb) + '</small></p>' +
       '<div class="daybar" style="margin:10px 0 14px">' + stackSpans(a) + '</div>' +
       '<ul class="hbars">' + names.map(function (n) {
         var diff = (a[n] || 0) - (b[n] || 0);
         return '<li style="' + vars(n) + '"><span>' + esc(n) + '</span><span class="track"><span class="now" style="width:' + ((a[n] || 0) / max * 100) + '%"></span><span class="prev" style="width:' + ((b[n] || 0) / max * 100) + '%"></span></span>' +
           '<span class="h">' + hoursShort(a[n] || 0) + '<small>' + (diff === 0 ? 'như cũ' : (diff > 0 ? '+' : '−') + hoursShort(Math.abs(diff))) + '</small></span></li>';
-      }).join('') + '</ul><p class="help">Thanh mảnh bên dưới là tuần trước.</p></section>';
+      }).join('') + '</ul></section>';
 
     var p = S.lastPlan;
-    var plan = '<section><div class="sec-head"><h3 class="sec-title">Lịch làm việc đề xuất</h3><span class="row-sub">' + (p ? hhmm(p.createdAt) + ' ' + dateShort(p.createdAt) : 'chưa xếp') + '</span></div>';
-    if (!p) plan += '<p class="empty">App xếp việc vào giờ trống, không đụng lịch cố định. Chỉ ghi lên Calendar khi bạn bấm.</p>';
+    var plan = '<section><div class="sec-head"><h3 class="sec-title">Lịch đề xuất</h3><span class="row-sub">' + (p ? hhmm(p.createdAt) + ' ' + dateShort(p.createdAt) : 'chưa xếp') + '</span></div>';
+    if (!p) plan += '<p class="empty">Bấm Xếp lại để xem đề xuất.</p>';
     else {
       var byDay = {};
       p.blocks.filter(function (x) { return d(x.end) > new Date(); }).forEach(function (x) { var k = dateShort(x.start); (byDay[k] = byDay[k] || []).push(x); });
