@@ -169,9 +169,16 @@ var Scheduler = (function () {
       }
       targets[t.id] = left;
 
+      // pass 0: a task that fits in one block waits for a gap big enough to hold all of it;
+      // pass 1: whatever is still left may be split across smaller gaps
+      for (var pass = 0; pass < 2 && left > 0; pass++)
       for (var i = 0; i < free.length && left > 0; i++) {
         var f = free[i];
         if (f.start >= limit) break;
+        if (pass === 0 && left <= settings.maxBlock) {
+          var gap = (Math.min(f.end.getTime(), limit.getTime()) - f.start.getTime()) / MIN;
+          if (Math.min(gap, settings.maxPerDay - (usedPerDay[dayKey(f.start)] || 0)) < left) continue;
+        }
         var key = dayKey(f.start);
         var dayRoom = settings.maxPerDay - (usedPerDay[key] || 0);
         var end = Math.min(f.end.getTime(), limit.getTime());

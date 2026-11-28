@@ -96,4 +96,11 @@ for (let k = 0; k < 200; k++) {
     if (t.due <= new Date(now.getTime() + 6 * 864e5)) assert(placed + miss >= Math.ceil(t.estMinutes / 5) * 5, 'accounting full ' + t.id);
   }
 }
+// a 50-minute task is not cut into 45 + 5 when a 50-minute gap exists later
+{
+  const n0 = new Date(2026, 10, 28, 12, 0);
+  const b0 = [{ start: new Date(2026, 10, 28, 14, 0), end: new Date(2026, 10, 28, 16, 0) }];
+  const r0 = S.plan({ tasks: [{ id: 'w', title: 'w', due: new Date(2026, 10, 29, 23, 0), estMinutes: 50 }], busy: b0, now: n0, settings: { breakMinutes: 15 } });
+  assert.strictEqual(r0.blocks.filter(b => b.taskId === 'w').length, 1, 'kept whole: ' + r0.blocks.map(b => fmt(b.start)).join(','));
+}
 console.log('all scheduler tests passed');
