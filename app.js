@@ -2,13 +2,16 @@
   'use strict';
 
   /* ---------- connection & data ---------- */
-  var CONN_KEY = 'planner.conn', CACHE_KEY = 'planner.cache', COVER_KEY = 'planner.cover';
+  var CONN_KEY = 'planner.conn', CACHE_KEY = 'planner.cache', COVER_KEY = 'planner.cover', IMG_KEY = 'planner.schoolimg', LOGO_KEY = 'planner.schoollogo';
   var conn = readJSON(CONN_KEY);
   var S = readJSON(CACHE_KEY);
   var tab = (location.hash || '#today').slice(1);
   var ui = { schoolFilter: 'all', showDone: false, openSchool: null, day: null };
+  var imgCache, logoCache;
 
   function readJSON(k) { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } }
+  imgCache = readJSON(IMG_KEY) || {};
+  logoCache = readJSON(LOGO_KEY) || {};
   function writeJSON(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
   function isDemo() { return !(conn && conn.url && conn.token); }
 
@@ -83,8 +86,30 @@
 
   var CHECK_SVG = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.6"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>';
 
-  /* School logos: only the link saved with the school, taken from the school's own website. */
-  function schoolImage(s) { return s.image || ''; }
+  /* ---------- school logos from Wikipedia (cached on this device) ---------- */
+  var LOGO_FILE = /logo|seal|crest|coat|arms|shield|wordmark|emblem|\.svg/i;
+  var logoPending = {};
+  function schoolImage(s) {
+    if (s.image) return s.image;
+    var key = String(s.name || '').trim().toLowerCase();
+    if (!key) return '';
+    // Logos this device already found stay as they are.
+    if (imgCache[key] && LOGO_FILE.test(imgCache[key].split('/').pop())) return imgCache[key];
+    if (key in logoCache) return logoCache[key];
+    if (logoPending[key]) return '';
+    logoPending[key] = true;
+    var q = encodeURIComponent(s.name.replace(/\(.*?\)/g, '').split('+')[0].trim());
+    fetch('https://en.wikipedia.org/w/api.php?action=query&format=json&origin=*&generator=search&gsrlimit=1&gsrsearch=' + q + '&prop=pageimages&piprop=thumbnail&pithumbsize=250&pilicense=any')
+      .then(function (r) { return r.json(); })
+      .then(function (j) {
+        var pages = j && j.query && j.query.pages, url = '';
+        if (pages) { var first = pages[Object.keys(pages)[0]]; url = first && first.thumbnail ? first.thumbnail.source : ''; }
+        logoCache[key] = LOGO_FILE.test(url.split('/').pop()) ? url : '';
+        writeJSON(LOGO_KEY, logoCache);
+        if (logoCache[key] && tab === 'schools') render();
+      }).catch(function () {});
+    return '';
+  }
 
   /* ---------- rendering ---------- */
   var TITLES = { today: 'Hôm nay', deadlines: 'Deadline', schools: 'Hồ sơ', week: 'Tuần này' };
