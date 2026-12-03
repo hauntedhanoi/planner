@@ -27,13 +27,29 @@
   }
 
   function setState(next) { if (!next || !next.tasks) return; S = next; writeJSON(CACHE_KEY, S); render(); }
+  // Requests go one at a time, and only the answer to the last one replaces what is on screen,
+  // so an older answer can never undo a newer tick. Unsent saves survive closing the app.
+  var OUT_KEY = 'planner.outbox', queue = Promise.resolve(), waiting = 0;
+  function outbox() { return readJSON(OUT_KEY) || []; }
   function run(action, payload, okMsg) {
-    return api(action, payload).then(function (data) {
-      if (data && data.tasks) setState(data); else renderBanner();
+    var item = null;
+    if ((action === 'saveTask' || action === 'saveSchool') && payload && payload.id) {
+      item = { action: action, payload: payload, k: Date.now() + '-' + Math.random() };
+      writeJSON(OUT_KEY, outbox().filter(function (o) { return o.action !== action || o.payload.id !== payload.id; }).concat(item));
+      writeJSON(CACHE_KEY, S);
+    }
+    waiting++;
+    var done = queue.then(function () { return api(action, payload); }).then(function (data) {
+      waiting--;
+      if (item) writeJSON(OUT_KEY, outbox().filter(function (o) { return o.k !== item.k; }));
+      if (data && data.tasks) { if (!waiting) setState(data); } else renderBanner();
       if (okMsg) toast(okMsg);
       return data;
-    }).catch(function (err) { renderBanner(err.message || String(err)); throw err; });
+    }, function (err) { waiting--; renderBanner(err.message || String(err)); throw err; });
+    queue = done.catch(function () {});
+    return done;
   }
+  function resend() { outbox().forEach(function (o) { run(o.action, o.payload).catch(function () {}); }); }
   function refresh() { return run('state').catch(function () {}); }
 
   /* ---------- formatting ---------- */
@@ -598,5 +614,6 @@
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(function () {});
 
   render();
+  resend();
   refresh();
 })();
