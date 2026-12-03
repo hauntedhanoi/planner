@@ -122,7 +122,7 @@
         if (pages) { var first = pages[Object.keys(pages)[0]]; url = first && first.thumbnail ? first.thumbnail.source : ''; }
         logoCache[key] = LOGO_FILE.test(url.split('/').pop()) ? url : '';
         writeJSON(LOGO_KEY, logoCache);
-        if (logoCache[key] && tab === 'schools') render();
+        if (logoCache[key] && (tab === 'schools' || tab === 'stats')) render();
       }).catch(function () {});
     return '';
   }
@@ -208,11 +208,25 @@
     var missing = classroomMissing();
     var cr = missing.length ? '<section><div class="sec-head"><h3 class="sec-title">Classroom</h3></div><ul class="rows">' + missing.slice(0, 3).map(classroomRow).join('') + '</ul></section>' : '';
 
-    return '<div class="cols today-cols"><div class="col">' + hero + glance(now) + agenda + '<div class="wide-only">' + streakSection(now) + '</div></div><div class="col">' + next + cr + '<div class="wide-only">' + appsSection(now) + '</div></div></div>';
+    return '<div class="cols today-cols"><div class="col">' + hero + glance(now) + agenda + '</div><div class="col">' + next + cr + '</div></div>';
   }
 
 
-  /* ---------- phone: one compact row instead of the full charts ---------- */
+  /* ---------- stats tab ---------- */
+  function viewStats() {
+    var now = new Date(), tasks = S.tasks || [];
+    var done = tasks.filter(function (t) { return t.status === 'done' && t.updatedAt; });
+    var wk = function (n) { var a = new Date(now.getFullYear(), now.getMonth(), now.getDate()); a.setDate(a.getDate() - ((a.getDay() + 6) % 7) - 7 * n); return a; };
+    var inWeek = function (t, n) { var u = d(t.updatedAt); return u >= wk(n) && u < (n ? wk(n - 1) : new Date(8.64e15)); };
+    var thisW = done.filter(function (t) { return inWeek(t, 0); }).length, lastW = done.filter(function (t) { return inWeek(t, 1); }).length;
+    var late = tasks.filter(function (t) { return t.status !== 'done' && t.due && d(t.due) < now; }).length;
+    var work = '<section><div class="sec-head"><h3 class="sec-title">Việc đã xong</h3></div>' +
+      '<p class="big-line"><b>' + thisW + '</b> việc tuần này<span class="muted"> · tuần trước ' + lastW + '</span></p>' +
+      (late ? '<p class="row-sub" style="margin:2px 0 0"><button class="sec-link late-link" data-tab-go="deadlines">' + late + ' việc đang trễ</button></p>' : '') + '</section>';
+    return '<div class="stats-view">' + countdownCard(now) + '<div class="cols"><div class="col">' + logoWall() + stepsBlock() + '</div><div class="col">' + streakBlock(now) + wavesBlock(now) + work + '</div></div></div>';
+  }
+
+  /* ---------- today: one quiet summary line, details live in Thống kê ---------- */
   function streakInfo(now) {
     var by = doneByDay(), goal = Math.max(1, +(S.settings && S.settings.dailyGoal) || 3), today = by[dayKey(now)] || 0;
     var cur = 0, x = new Date(now.getFullYear(), now.getMonth(), now.getDate());
@@ -222,183 +236,141 @@
   }
   function glance(now) {
     var k = streakInfo(now), all = S.schools || [], sent = all.filter(isSent).length;
-    var pct = Math.min(100, Math.round(100 * k.today / k.goal));
-    return '<div class="glance narrow-only">' +
-      '<button class="glance-card g-streak" data-tab-go="stats"><b>' + k.cur + '</b><span>ngày liên tiếp</span><i class="goal-bar"><span style="width:' + pct + '%"></span></i><small>Hôm nay ' + k.today + '/' + k.goal + '</small></button>' +
-      (all.length ? '<button class="glance-card g-apps" data-tab-go="stats"><b>' + sent + '/' + all.length + '</b><span>trường đã nộp</span><i class="goal-bar"><span style="width:' + Math.round(100 * sent / all.length) + '%"></span></i><small>Xem thống kê</small></button>' : '') +
-      '</div>';
+    var todayTxt = k.today >= k.goal ? 'đủ mục tiêu hôm nay' : 'hôm nay ' + k.today + '/' + k.goal + ' việc';
+    return '<button class="glance" data-tab-go="stats">' +
+      '<span><b>' + k.cur + '</b> ngày liên tiếp' + weekDots(now, k) + '</span>' +
+      (all.length ? '<span><b>' + sent + '/' + all.length + '</b> đã nộp<small>' + nextAppsStep() + '</small></span>' : '') +
+      '<i aria-hidden="true">›</i></button>';
   }
 
-  /* ---------- stats tab ---------- */
-  function viewStats() {
-    var now = new Date(), k = streakInfo(now), tasks = S.tasks || [];
-    var done = tasks.filter(function (t) { return t.status === 'done' && t.updatedAt; });
-    var wk = function (n) { var a = new Date(now.getFullYear(), now.getMonth(), now.getDate()); a.setDate(a.getDate() - ((a.getDay() + 6) % 7) - 7 * n); return a; };
-    var inWeek = function (t, n) { var u = d(t.updatedAt); return u >= wk(n) && u < (n ? wk(n - 1) : new Date(8.64e15)); };
-    var thisW = done.filter(function (t) { return inWeek(t, 0); }).length, lastW = done.filter(function (t) { return inWeek(t, 1); }).length;
-    var dated = done.filter(function (t) { return t.due; }), onTime = dated.filter(function (t) { return d(t.updatedAt) <= d(t.due); }).length;
-    var late = tasks.filter(function (t) { return t.status !== 'done' && t.due && d(t.due) < now; }).length;
-    var kpi = function (n, label, sub, cls) { return '<div class="kpi ' + (cls || '') + '"><b>' + n + '</b><span>' + label + '</span>' + (sub ? '<small>' + sub + '</small>' : '') + '</div>'; };
-    var tiles = '<div class="kpis">' +
-      kpi(k.cur, 'ngày liên tiếp', 'mục tiêu ' + k.goal + ' việc/ngày', 'k-green') +
-      kpi(thisW, 'việc xong tuần này', 'tuần trước ' + lastW, 'k-blue') +
-      kpi(dated.length ? Math.round(100 * onTime / dated.length) + '%' : '–', 'xong đúng hạn', onTime + '/' + dated.length + ' việc', 'k-lilac') +
-      kpi(late, 'việc đang trễ', late ? 'xem ở Deadline' : 'không có', late ? 'k-red' : '') + '</div>';
-
-    // finished tasks per week, stacked by category
-    var W = 8, cats = {}, weeks = [];
-    for (var i = W - 1; i >= 0; i--) {
-      var row = {}; done.filter(function (t) { return inWeek(t, i); }).forEach(function (t) { var c = t.category || 'Khác'; row[c] = (row[c] || 0) + 1; cats[c] = (cats[c] || 0) + 1; });
-      weeks.push({ at: wk(i), row: row, n: Object.keys(row).reduce(function (s, c) { return s + row[c]; }, 0) });
+  function weekDots(now, k) {
+    var mon = new Date(now.getFullYear(), now.getMonth(), now.getDate()); mon.setDate(mon.getDate() - ((mon.getDay() + 6) % 7));
+    var out = '';
+    for (var i = 0; i < 7; i++) {
+      var y = new Date(mon); y.setDate(mon.getDate() + i);
+      var n = k.by[dayKey(y)] || 0, cls = y > now ? 'fut' : n >= k.goal ? 'h3' : n ? 'h1' : 'h0';
+      out += '<span class="wd' + (sameDay(y, now) ? ' tdy' : '') + '"><i class="' + cls + '" title="' + n + ' việc"></i><small>' + WD_SHORT[y.getDay()] + '</small></span>';
     }
-    var top = Math.max.apply(null, weeks.map(function (w) { return w.n; }).concat([1]));
-    var order = Object.keys(cats).sort(function (a, b) { return cats[b] - cats[a]; });
-    var bars = '<section><div class="sec-head"><h3 class="sec-title">Việc xong mỗi tuần</h3></div><div class="wbars">' + weeks.map(function (w, i) {
-      return '<div class="wbar' + (i === W - 1 ? ' cur' : '') + '"><span class="wbar-n">' + (w.n || '') + '</span><div class="wbar-col" style="height:' + Math.round(100 * w.n / top) + '%">' +
-        order.filter(function (c) { return w.row[c]; }).map(function (c) { return '<i style="' + vars(c) + ';flex:' + w.row[c] + '" title="' + esc(c) + ': ' + w.row[c] + '"></i>'; }).join('') +
-        '</div><small>' + w.at.getDate() + '/' + (w.at.getMonth() + 1) + '</small></div>';
-    }).join('') + '</div><div class="legend">' + order.map(function (c) { return '<span style="' + vars(c) + '"><i></i>' + esc(c) + '</span>'; }).join('') + '</div></section>';
-
-    // open work by category: how much is left
-    var open = {}; tasks.filter(function (t) { return t.status !== 'done'; }).forEach(function (t) { var c = t.category || 'Khác'; open[c] = (open[c] || 0) + Scheduler.remainingMinutes(t); });
-    var on = Object.keys(open).sort(function (a, b) { return open[b] - open[a]; }), omax = Math.max.apply(null, on.map(function (c) { return open[c]; }).concat([1]));
-    var left = on.length ? '<section><div class="sec-head"><h3 class="sec-title">Việc còn lại theo nhóm</h3></div><ul class="hbars">' + on.map(function (c) {
-      var n = tasks.filter(function (t) { return t.status !== 'done' && (t.category || 'Khác') === c; }).length;
-      return '<li style="' + vars(c) + '"><span>' + esc(c) + '</span><span class="track"><span class="now" style="width:' + (open[c] / omax * 100) + '%"></span></span><span class="h">' + hours(open[c]) + '<small>' + n + ' việc</small></span></li>';
-    }).join('') + '</ul></section>' : '';
-
-    return '<div class="stats-view">' + tiles + '<div class="cols"><div class="col">' + streakSection(now) + bars + '</div><div class="col">' + appsSection(now) + left + '</div></div></div>';
+    return '<span class="wdots" aria-label="Tuần này">' + out + '</span>';
   }
-  /* ---------- applications overview: stages, regions, deadlines ---------- */
-  var REGIONS = [
-    { name: 'Mỹ', c1: '#BCD8F5', c2: '#1F4F86' },
-    { name: 'Anh', c1: '#DCCFF3', c2: '#4D3592' },
-    { name: 'Singapore', c1: '#F8CDBF', c2: '#8A3A1F' },
-    { name: 'Hồng Kông', c1: '#C9E7CF', c2: '#2C6A3A' }
-  ];
+
+  /* ---------- applications ---------- */
   function regionOf(s) {
     var t = (s.name || '') + ' ' + (s.system || '');
-    if (/UCAS|London|King's|Queen Mary|Oxford|Cambridge|Warwick|Edinburgh|Manchester/i.test(t)) return REGIONS[1];
-    if (/Singapore|Nanyang|\bNUS\b|\bNTU\b|\bSMU\b/i.test(t)) return REGIONS[2];
-    if (/Hong Kong|\bHKU|HKBU|HKUST|CUHK/i.test(t)) return REGIONS[3];
-    return REGIONS[0];
+    if (/UCAS|London|King's|Queen Mary|Oxford|Cambridge|Warwick|Edinburgh|Manchester/i.test(t)) return 'Anh';
+    if (/Singapore|Nanyang|\bNUS\b|\bNTU\b|\bSMU\b/i.test(t)) return 'Singapore';
+    if (/Hong Kong|\bHKU|HKBU|HKUST|CUHK/i.test(t)) return 'Hồng Kông';
+    return 'Mỹ';
   }
   function isSent(s) { return s.status === 'submitted' || s.status === 'decision'; }
+  function stageTally() {
+    var open = (S.schools || []).filter(function (s) { return !isSent(s) && (s.checklist || []).length >= 3; });
+    var order = [], t = {};
+    open.forEach(function (s) { s.checklist.forEach(function (it) { if (!t[it.label]) { t[it.label] = { done: 0, all: 0 }; order.push(it.label); } t[it.label].all++; if (it.done) t[it.label].done++; }); });
+    order = order.filter(function (l) { return t[l].all > 1; }).slice(0, 6);
+    return { n: open.length, steps: order.map(function (l) { return { label: l, done: t[l].done, all: t[l].all }; }) };
+  }
+  function nextAppsStep() {
+    var st = stageTally(), nx = st.steps.find(function (x) { return x.done < x.all; });
+    return nx ? 'tiếp: ' + nx.label.toLowerCase() + ' ' + nx.done + '/' + nx.all : 'đang chờ nộp';
+  }
 
-  function appsSection(now) {
+  function stepsBlock() {
+    var st = stageTally();
+    var steps = st.steps.length ? '<section><div class="sec-head"><h3 class="sec-title">' + st.n + ' trường đang làm</h3></div><ol class="stepper">' + st.steps.map(function (x, i) {
+      var nextIdx = st.steps.findIndex(function (y) { return y.done < y.all; });
+      var cls = x.done === x.all ? 'ok' : i === nextIdx ? 'now' : '';
+      return '<li class="' + cls + '"><span class="step-bar"><span style="width:' + Math.round(100 * x.done / x.all) + '%"></span></span><span class="step-label">' + esc(x.label) + '</span><span class="step-n">' + (x.done === x.all ? 'xong' : x.done + '/' + x.all) + '</span></li>';
+    }).join('') + '</ol></section>' : '';
+
+    return steps;
+  }
+  function wavesBlock(now) {
     var all = S.schools || [];
-    if (!all.length) return '';
-    var open = all.filter(function (s) { return !isSent(s); });
-    return '<section class="apps"><div class="sec-head"><h3 class="sec-title">Hồ sơ</h3><button class="sec-link" data-tab-go="schools">Tất cả</button></div>' +
-      stageBars(open) + regionRings(all) + deadlineLine(open, now) + '</section>';
-  }
-
-  function stageBars(open) {
-    var order = [], seen = {}, tally = {};
-    open = open.filter(function (s) { return (s.checklist || []).length >= 3; });
-    if (!open.length) return '';
+    var open = all.filter(function (s) { return !isSent(s) && s.deadline && d(s.deadline) >= now; }).sort(function (a, b) { return d(a.deadline) - d(b.deadline); });
+    var waves = [];
     open.forEach(function (s) {
-      (s.checklist || []).forEach(function (it) {
-        if (!seen[it.label]) { seen[it.label] = 1; order.push(it.label); tally[it.label] = { done: 0, all: 0 }; }
-        tally[it.label].all++; if (it.done) tally[it.label].done++;
-      });
-    });
-    order = order.filter(function (l) { return tally[l].all > 1; }).slice(0, 6);
-    if (!order.length) return '';
-    var nextIdx = order.findIndex(function (l) { return tally[l].done < tally[l].all; });
-    return '<p class="apps-cap">' + open.length + ' trường chưa nộp, đang ở bước nào</p><div class="stages">' + order.map(function (l, i) {
-      var t = tally[l], pct = Math.round(100 * t.done / t.all), cls = t.done === t.all ? 'full' : i === nextIdx ? 'next' : '';
-      return '<div class="stage ' + cls + '"><div class="stage-tube"><span style="height:' + pct + '%"></span><b>' + t.done + '/' + t.all + '</b></div><small>' + esc(l) + '</small></div>';
-    }).join('') + '</div>';
-  }
-
-  function ring(a, b, r) {
-    var C = 2 * Math.PI * 26, f = b ? C * a / b : 0;
-    return '<svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="26" fill="none" stroke="' + r.c1 + '" stroke-opacity=".45" stroke-width="8"/>' +
-      (a ? '<circle cx="32" cy="32" r="26" fill="none" stroke="' + r.c2 + '" stroke-width="8" stroke-linecap="round" stroke-dasharray="' + f.toFixed(1) + ' ' + C.toFixed(1) + '" transform="rotate(-90 32 32)"/>' : '') + '</svg>';
-  }
-  function regionRings(all) {
-    var sent = all.filter(isSent).length;
-    var cells = REGIONS.map(function (r) {
-      var mine = all.filter(function (s) { return regionOf(s) === r; });
-      if (!mine.length) return '';
-      var a = mine.filter(isSent).length;
-      return '<div class="ring" style="--rc1:' + r.c1 + ';--rc2:' + r.c2 + '">' + ring(a, mine.length, r) + '<b>' + a + '/' + mine.length + '</b><small>' + r.name + '</small></div>';
-    }).join('');
-    return '<p class="apps-cap"><b>' + sent + '/' + all.length + '</b> trường đã nộp</p><div class="rings">' + cells + '</div>';
-  }
-
-  function deadlineLine(open, now) {
-    var items = open.filter(function (s) { return s.deadline && d(s.deadline) >= now; })
-      .sort(function (a, b) { return d(a.deadline) - d(b.deadline); });
-    if (!items.length) return '';
-    // one dot per region per week, so nearby deadlines read as one wave
-    var g = [];
-    items.forEach(function (s) {
       var at = d(s.deadline), r = regionOf(s);
-      var hit = g.find(function (x) { return x.r === r && at - x.from < 7 * 864e5; });
-      if (hit) { hit.list.push(s); hit.to = at; } else g.push({ r: r, from: at, to: at, list: [s] });
+      var w = waves.find(function (x) { return x.r === r && at - x.from < 7 * 864e5; });
+      if (w) { w.list.push(s); w.to = at; } else waves.push({ r: r, from: at, to: at, list: [s] });
     });
-    var t0 = now.getTime(), t1 = Math.max.apply(null, g.map(function (x) { return x.to.getTime(); })), W = Math.round(Math.min(600, Math.max(340, (document.querySelector('.col:last-child') || document.body).clientWidth || 600))), L = 18, R = W - 18;
-    var X = function (t) { return L + (R - L) * (t - t0) / Math.max(1, t1 - t0); };
-    var months = '', m = new Date(now.getFullYear(), now.getMonth() + 1, 1);
-    while (m.getTime() < t1) {
-      var mx = X(m.getTime());
-      months += '<line x1="' + mx.toFixed(1) + '" y1="70" x2="' + mx.toFixed(1) + '" y2="78" stroke="#C9CCD1"/><text x="' + (mx + 3).toFixed(1) + '" y="88" class="tl-m">T' + (m.getMonth() + 1) + '</text>';
-      m = new Date(m.getFullYear(), m.getMonth() + 1, 1);
-    }
-    var ROWS = [50, 112, 32, 130], taken = [[], [], [], []];
-    var dots = g.map(function (it) {
-      var x = (X(it.from.getTime()) + X(it.to.getTime())) / 2, n = it.list.length, r = it.r;
-      var dm = function (z) { return z.getDate() + '/' + (z.getMonth() + 1); };
-      var when = sameDay(it.from, it.to) ? dm(it.from) : it.from.getDate() + '–' + dm(it.to);
-      var label = (n === 1 ? shortName(it.list[0].name) : n + ' trường ' + r.name) + ' · ' + when;
-      var w = label.length * 6.4 + 8;
-      var x0 = Math.max(0, Math.min(W - w, x - w / 2)), row = 0;
-      for (; row < ROWS.length - 1; row++) if (!taken[row].some(function (p) { return x0 < p[1] && x0 + w > p[0]; })) break;
-      taken[row].push([x0, x0 + w]);
-      var y = ROWS[row], up = y < 74;
-      return '<line x1="' + x.toFixed(1) + '" y1="74" x2="' + x.toFixed(1) + '" y2="' + (up ? y + 4 : y - 12) + '" stroke="' + r.c2 + '" stroke-opacity=".3"/>' +
-        '<circle cx="' + x.toFixed(1) + '" cy="74" r="' + Math.min(11, 4 + n * 0.6).toFixed(1) + '" fill="' + r.c1 + '" stroke="' + r.c2 + '" stroke-width="1.5"><title>' + esc(it.list.map(function (s) { return s.name; }).join(', ')) + '</title></circle>' +
-        '<text x="' + (x0 + w / 2).toFixed(1) + '" y="' + y + '" text-anchor="middle" class="tl-l" fill="' + r.c2 + '">' + esc(label) + '</text>';
-    }).join('');
-    return '<p class="apps-cap">Các đợt hạn sắp tới</p><svg class="tl" viewBox="0 0 ' + W + ' 138" role="img" aria-label="Dòng thời gian deadline các trường">' +
-      '<line x1="' + L + '" y1="74" x2="' + R + '" y2="74" stroke="#D6D8DC" stroke-width="2"/>' + months +
-      '<line x1="' + L + '" y1="62" x2="' + L + '" y2="86" stroke="#D1241A" stroke-width="2"/><text x="' + (L + 4) + '" y="98" class="tl-m" fill="#D1241A">nay</text>' + dots + '</svg>';
+    var dm = function (z) { return z.getDate() + '/' + (z.getMonth() + 1); };
+    var list = waves.length ? '<section><div class="sec-head"><h3 class="sec-title">Các đợt hạn</h3></div><ul class="rows">' + waves.slice(0, 7).map(function (w) {
+      var n = w.list.length, title = n === 1 ? w.list[0].name : n + ' trường ' + w.r;
+      var when = sameDay(w.from, w.to) ? dm(w.from) : w.from.getDate() + '–' + dm(w.to);
+      var names = n === 1 ? w.r : w.list.slice(0, 4).map(function (s) { return shortName(s.name); }).join(', ') + (n > 4 ? ' và ' + (n - 4) + ' trường nữa' : '');
+      return '<li class="row wave">' + badge(w.from, false) + '<div class="row-main"><span class="row-title">' + esc(title) + '</span><div class="row-sub">' + when + ' · ' + esc(names) + '</div></div><span></span></li>';
+    }).join('') + '</ul></section>' : '';
+    return list;
+  }
+  function nextMilestones(now) {
+    var open = (S.tasks || []).filter(function (t) { return t.status !== 'done' && t.due && d(t.due) > now; });
+    var groups = {};
+    open.forEach(function (t) { var k = d(t.due).getTime(); (groups[k] = groups[k] || []).push(t); });
+    return Object.keys(groups).sort(function (a, b) { return a - b; }).slice(0, 2).map(function (k) {
+      var list = groups[k], at = new Date(+k);
+      var tail = function (t) { var i = String(t.title).indexOf(': '); return i > -1 ? t.title.slice(i + 2) : t.title; };
+      var same = list.length > 1 && list.every(function (t) { return tail(t) === tail(list[0]); });
+      var all = (S.tasks || []).filter(function (t) { return t.due && d(t.due).getTime() === +k && (!same || tail(t) === tail(list[0])); });
+      return { at: at, list: list, cat: list[0].category, title: list.length === 1 ? list[0].title : same ? tail(list[0]) + ' cho ' + all.length + ' trường' : list.length + ' việc',
+        done: all.filter(function (t) { return t.status === 'done'; }).length, total: all.length };
+    });
+  }
+  function countdownCard(now) {
+    var m = nextMilestones(now);
+    if (!m.length) return '';
+    var a = m[0], cd = countdown(a.at), b = m[1];
+    return '<article class="cd-card" style="' + vars(a.cat) + '"><div class="cd-num"><b>' + cd.n + '</b><span>' + cd.unit + '</span></div>' +
+      '<div class="cd-main"><p class="cd-kicker">Mốc tiếp theo · ' + dateShort(a.at) + ', ' + hhmm(a.at) + '</p><h2 class="cd-title">' + esc(a.title) + '</h2>' +
+      (a.total > 1 ? '<div class="cd-bar"><span style="width:' + Math.round(100 * a.done / a.total) + '%"></span></div><p class="cd-sub">' + a.done + '/' + a.total + ' xong</p>' : '') +
+      (b ? '<p class="cd-sub">Sau đó: ' + esc(b.title) + ' · ' + dateShort(b.at) + '</p>' : '') + '</div></article>';
+  }
+  function logoWall() {
+    var all = (S.schools || []).slice().sort(function (a, b) { return (isSent(b) - isSent(a)) || String(a.deadline || '').localeCompare(String(b.deadline || '')); });
+    if (!all.length) return '';
+    var sent = all.filter(isSent).length;
+    return '<section><div class="sec-head"><h3 class="sec-title">Hồ sơ</h3><button class="sec-link" data-tab-go="schools">Tất cả trường</button></div>' +
+      '<p class="big-line"><b>' + sent + '/' + all.length + '</b> trường đã nộp<span class="muted"> · ' + ['Mỹ', 'Anh', 'Singapore', 'Hồng Kông'].map(function (r) {
+        var m = all.filter(function (s) { return regionOf(s) === r; }); return m.length ? r + ' ' + m.filter(isSent).length + '/' + m.length : '';
+      }).filter(Boolean).join(', ') + '</span></p>' +
+      '<div class="wall">' + all.map(function (s) {
+        var img = schoolImage(s), on = isSent(s);
+        return '<button class="wall-tile' + (on ? ' on' : '') + '" data-action="edit-school" data-id="' + esc(s.id) + '" title="' + esc(s.name) + (on ? ' · đã nộp' : '') + '">' +
+          (img ? '<img src="' + esc(img) + '" alt="" loading="lazy">' : '<span class="mono">' + esc(shortName(s.name)) + '</span>') +
+          (on ? '<i class="wall-ok">' + CHECK_SVG + '</i>' : '') + '</button>';
+      }).join('') + '</div></section>';
   }
   function shortName(n) {
     n = String(n || '').replace(/\(.*?\)/g, '').trim();
-    var known = { 'University of Hong Kong': 'HKU', 'Hong Kong Baptist University': 'HKBU', 'National University of Singapore': 'NUS', 'Nanyang Technological University': 'NTU', 'Singapore Management University': 'SMU', 'University College London': 'UCL', 'London School of Economics': 'LSE', "King's College London": 'KCL', 'Queen Mary University of London': 'QMUL' };
+    var known = { 'University of Hong Kong': 'HKU', 'Hong Kong Baptist University': 'HKBU', 'National University of Singapore': 'NUS', 'Nanyang Technological University': 'NTU', 'Singapore Management University': 'SMU', 'University College London': 'UCL', 'London School of Economics': 'LSE', "King's College London": 'KCL', 'Queen Mary University of London': 'QMUL', 'New York University': 'NYU', 'Boston University': 'BU', 'University of Chicago': 'UChicago', 'University of Pennsylvania': 'Penn', 'University of Notre Dame': 'Notre Dame', 'University of Southern California': 'USC', 'University of Michigan': 'Michigan', 'University of Texas at Austin': 'UT Austin', 'University of Illinois Urbana-Champaign': 'UIUC', 'UNC Chapel Hill': 'UNC', 'Indiana University Bloomington': 'Indiana', 'UC Berkeley + UCLA': 'UC', 'University of Rochester': 'Rochester' };
     return known[n] || n.replace(/^University of /, '').replace(/ University$| College$/, '');
   }
 
-  /* ---------- streak: Anki-style heatmap of finished tasks ---------- */
+  /* ---------- streak ---------- */
   function dayKey(x) { x = d(x); return x.getFullYear() + '-' + (x.getMonth() + 1) + '-' + x.getDate(); }
   function doneByDay() {
     var m = {};
     (S.tasks || []).forEach(function (t) { if (t.status === 'done' && t.updatedAt) { var k = dayKey(t.updatedAt); m[k] = (m[k] || 0) + 1; } });
     return m;
   }
-  function streakSection(now) {
-    var k = streakInfo(now), by = k.by, goal = k.goal, today = k.today, cur = k.cur;
-    var WEEKS = 20, start = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  function streakBlock(now) {
+    var k = streakInfo(now), by = k.by, goal = k.goal;
+    var WEEKS = 16, start = new Date(now.getFullYear(), now.getMonth(), now.getDate());
     start.setDate(start.getDate() - ((start.getDay() + 6) % 7) - 7 * (WEEKS - 1));
-    var best = 0, run = 0, cells = '', y = new Date(start), active = 0;
+    var best = 0, run = 0, cells = '', y = new Date(start);
     for (var i = 0; i < WEEKS * 7; i++) {
       var n = by[dayKey(y)] || 0, future = y > now;
-      run = n ? run + 1 : 0; best = Math.max(best, run); if (n) active++;
+      run = n ? run + 1 : 0; best = Math.max(best, run);
       var lvl = future ? 'f' : !n ? 0 : n >= goal * 2 ? 4 : n >= goal ? 3 : n * 2 >= goal ? 2 : 1;
       cells += '<i class="h' + lvl + (sameDay(y, now) ? ' tdy' : '') + '" title="' + y.getDate() + '/' + (y.getMonth() + 1) + ': ' + n + ' việc"></i>';
       y.setDate(y.getDate() + 1);
     }
-    var pct = Math.min(100, Math.round(100 * today / goal));
-    return '<section class="streak"><div class="sec-head"><h3 class="sec-title">Chuỗi</h3><button class="sec-link" data-action="open-settings">Mục tiêu ' + goal + ' việc/ngày</button></div>' +
-      '<div class="streak-top"><div class="streak-n"><b>' + cur + '</b><span>ngày liên tiếp</span></div>' +
-      '<div class="streak-today"><div class="goal-bar"><span style="width:' + pct + '%"></span></div><small>' + (today >= goal ? 'Hôm nay đã đủ ' + today + '/' + goal + ' việc' : today ? 'Hôm nay ' + today + '/' + goal + ' việc' : 'Hôm nay chưa xong việc nào, làm 1 việc để giữ chuỗi') + '</small></div></div>' +
-      '<div class="heat" style="grid-template-columns:repeat(' + WEEKS + ',1fr)">' + cells + '</div>' +
-      '<div class="heat-foot"><span>Dài nhất ' + best + ' ngày · ' + active + ' ngày có làm</span><span class="heat-key">Ít <i class="h1"></i><i class="h2"></i><i class="h3"></i><i class="h4"></i> Nhiều</span></div></section>';
+    var todayTxt = k.today >= goal ? 'Hôm nay đã đủ mục tiêu (' + k.today + ' việc)' : 'Hôm nay ' + k.today + '/' + goal + ' việc' + (k.today ? '' : ', làm 1 việc để giữ chuỗi');
+    return '<section><div class="sec-head"><h3 class="sec-title">Chuỗi</h3><button class="sec-link" data-action="open-settings">Đổi mục tiêu</button></div>' +
+      '<p class="big-line"><b>' + k.cur + '</b> ngày liên tiếp<span class="muted"> · dài nhất ' + best + '</span></p>' +
+      '<p class="row-sub" style="margin:2px 0 10px">' + todayTxt + '</p>' +
+      '<div class="heat" style="grid-template-columns:repeat(' + WEEKS + ',12px)">' + cells + '</div></section>';
   }
-
 
   function daybar(events, now) {
     var a = 6 * 60, b = 24 * 60, span = b - a;
