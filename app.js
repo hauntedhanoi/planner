@@ -208,8 +208,143 @@
     var missing = classroomMissing();
     var cr = missing.length ? '<section><div class="sec-head"><h3 class="sec-title">Classroom</h3></div><ul class="rows">' + missing.slice(0, 3).map(classroomRow).join('') + '</ul></section>' : '';
 
-    return '<div class="cols"><div class="col">' + hero + agenda + '</div><div class="col">' + next + cr + '</div></div>';
+    return '<div class="cols"><div class="col">' + hero + agenda + streakSection(now) + '</div><div class="col">' + next + cr + appsSection(now) + '</div></div>';
   }
+
+  /* ---------- applications overview: stages, regions, deadlines ---------- */
+  var REGIONS = [
+    { name: 'Mỹ', c1: '#BCD8F5', c2: '#1F4F86' },
+    { name: 'Anh', c1: '#DCCFF3', c2: '#4D3592' },
+    { name: 'Singapore', c1: '#F8CDBF', c2: '#8A3A1F' },
+    { name: 'Hồng Kông', c1: '#C9E7CF', c2: '#2C6A3A' }
+  ];
+  function regionOf(s) {
+    var t = (s.name || '') + ' ' + (s.system || '');
+    if (/UCAS|London|King's|Queen Mary|Oxford|Cambridge|Warwick|Edinburgh|Manchester/i.test(t)) return REGIONS[1];
+    if (/Singapore|Nanyang|\bNUS\b|\bNTU\b|\bSMU\b/i.test(t)) return REGIONS[2];
+    if (/Hong Kong|\bHKU|HKBU|HKUST|CUHK/i.test(t)) return REGIONS[3];
+    return REGIONS[0];
+  }
+  function isSent(s) { return s.status === 'submitted' || s.status === 'decision'; }
+
+  function appsSection(now) {
+    var all = S.schools || [];
+    if (!all.length) return '';
+    var open = all.filter(function (s) { return !isSent(s); });
+    return '<section class="apps"><div class="sec-head"><h3 class="sec-title">Hồ sơ</h3><button class="sec-link" data-tab-go="schools">Tất cả</button></div>' +
+      stageBars(open) + regionRings(all) + deadlineLine(open, now) + '</section>';
+  }
+
+  function stageBars(open) {
+    var order = [], seen = {}, tally = {};
+    open = open.filter(function (s) { return (s.checklist || []).length >= 3; });
+    if (!open.length) return '';
+    open.forEach(function (s) {
+      (s.checklist || []).forEach(function (it) {
+        if (!seen[it.label]) { seen[it.label] = 1; order.push(it.label); tally[it.label] = { done: 0, all: 0 }; }
+        tally[it.label].all++; if (it.done) tally[it.label].done++;
+      });
+    });
+    order = order.filter(function (l) { return tally[l].all > 1; }).slice(0, 6);
+    if (!order.length) return '';
+    var nextIdx = order.findIndex(function (l) { return tally[l].done < tally[l].all; });
+    return '<p class="apps-cap">' + open.length + ' trường chưa nộp, đang ở bước nào</p><div class="stages">' + order.map(function (l, i) {
+      var t = tally[l], pct = Math.round(100 * t.done / t.all), cls = t.done === t.all ? 'full' : i === nextIdx ? 'next' : '';
+      return '<div class="stage ' + cls + '"><div class="stage-tube"><span style="height:' + pct + '%"></span><b>' + t.done + '/' + t.all + '</b></div><small>' + esc(l) + '</small></div>';
+    }).join('') + '</div>';
+  }
+
+  function ring(a, b, r) {
+    var C = 2 * Math.PI * 26, f = b ? C * a / b : 0;
+    return '<svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="26" fill="none" stroke="' + r.c1 + '" stroke-opacity=".45" stroke-width="8"/>' +
+      (a ? '<circle cx="32" cy="32" r="26" fill="none" stroke="' + r.c2 + '" stroke-width="8" stroke-linecap="round" stroke-dasharray="' + f.toFixed(1) + ' ' + C.toFixed(1) + '" transform="rotate(-90 32 32)"/>' : '') + '</svg>';
+  }
+  function regionRings(all) {
+    var sent = all.filter(isSent).length;
+    var cells = REGIONS.map(function (r) {
+      var mine = all.filter(function (s) { return regionOf(s) === r; });
+      if (!mine.length) return '';
+      var a = mine.filter(isSent).length;
+      return '<div class="ring" style="--rc1:' + r.c1 + ';--rc2:' + r.c2 + '">' + ring(a, mine.length, r) + '<b>' + a + '/' + mine.length + '</b><small>' + r.name + '</small></div>';
+    }).join('');
+    return '<p class="apps-cap"><b>' + sent + '/' + all.length + '</b> trường đã nộp</p><div class="rings">' + cells + '</div>';
+  }
+
+  function deadlineLine(open, now) {
+    var items = open.filter(function (s) { return s.deadline && d(s.deadline) >= now; })
+      .sort(function (a, b) { return d(a.deadline) - d(b.deadline); });
+    if (!items.length) return '';
+    // one dot per region per week, so nearby deadlines read as one wave
+    var g = [];
+    items.forEach(function (s) {
+      var at = d(s.deadline), r = regionOf(s);
+      var hit = g.find(function (x) { return x.r === r && at - x.from < 7 * 864e5; });
+      if (hit) { hit.list.push(s); hit.to = at; } else g.push({ r: r, from: at, to: at, list: [s] });
+    });
+    var t0 = now.getTime(), t1 = Math.max.apply(null, g.map(function (x) { return x.to.getTime(); })), W = Math.round(Math.min(600, Math.max(340, (document.querySelector('.col:last-child') || document.body).clientWidth || 600))), L = 18, R = W - 18;
+    var X = function (t) { return L + (R - L) * (t - t0) / Math.max(1, t1 - t0); };
+    var months = '', m = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+    while (m.getTime() < t1) {
+      var mx = X(m.getTime());
+      months += '<line x1="' + mx.toFixed(1) + '" y1="70" x2="' + mx.toFixed(1) + '" y2="78" stroke="#C9CCD1"/><text x="' + (mx + 3).toFixed(1) + '" y="88" class="tl-m">T' + (m.getMonth() + 1) + '</text>';
+      m = new Date(m.getFullYear(), m.getMonth() + 1, 1);
+    }
+    var ROWS = [50, 112, 32, 130], taken = [[], [], [], []];
+    var dots = g.map(function (it) {
+      var x = (X(it.from.getTime()) + X(it.to.getTime())) / 2, n = it.list.length, r = it.r;
+      var dm = function (z) { return z.getDate() + '/' + (z.getMonth() + 1); };
+      var when = sameDay(it.from, it.to) ? dm(it.from) : it.from.getDate() + '–' + dm(it.to);
+      var label = (n === 1 ? shortName(it.list[0].name) : n + ' trường ' + r.name) + ' · ' + when;
+      var w = label.length * 6.4 + 8;
+      var x0 = Math.max(0, Math.min(W - w, x - w / 2)), row = 0;
+      for (; row < ROWS.length - 1; row++) if (!taken[row].some(function (p) { return x0 < p[1] && x0 + w > p[0]; })) break;
+      taken[row].push([x0, x0 + w]);
+      var y = ROWS[row], up = y < 74;
+      return '<line x1="' + x.toFixed(1) + '" y1="74" x2="' + x.toFixed(1) + '" y2="' + (up ? y + 4 : y - 12) + '" stroke="' + r.c2 + '" stroke-opacity=".3"/>' +
+        '<circle cx="' + x.toFixed(1) + '" cy="74" r="' + Math.min(11, 4 + n * 0.6).toFixed(1) + '" fill="' + r.c1 + '" stroke="' + r.c2 + '" stroke-width="1.5"><title>' + esc(it.list.map(function (s) { return s.name; }).join(', ')) + '</title></circle>' +
+        '<text x="' + (x0 + w / 2).toFixed(1) + '" y="' + y + '" text-anchor="middle" class="tl-l" fill="' + r.c2 + '">' + esc(label) + '</text>';
+    }).join('');
+    return '<p class="apps-cap">Các đợt hạn sắp tới</p><svg class="tl" viewBox="0 0 ' + W + ' 138" role="img" aria-label="Dòng thời gian deadline các trường">' +
+      '<line x1="' + L + '" y1="74" x2="' + R + '" y2="74" stroke="#D6D8DC" stroke-width="2"/>' + months +
+      '<line x1="' + L + '" y1="62" x2="' + L + '" y2="86" stroke="#D1241A" stroke-width="2"/><text x="' + (L + 4) + '" y="98" class="tl-m" fill="#D1241A">nay</text>' + dots + '</svg>';
+  }
+  function shortName(n) {
+    n = String(n || '').replace(/\(.*?\)/g, '').trim();
+    var known = { 'University of Hong Kong': 'HKU', 'Hong Kong Baptist University': 'HKBU', 'National University of Singapore': 'NUS', 'Nanyang Technological University': 'NTU', 'Singapore Management University': 'SMU', 'University College London': 'UCL', 'London School of Economics': 'LSE', "King's College London": 'KCL', 'Queen Mary University of London': 'QMUL' };
+    return known[n] || n.replace(/^University of /, '').replace(/ University$| College$/, '');
+  }
+
+  /* ---------- streak: Anki-style heatmap of finished tasks ---------- */
+  function dayKey(x) { x = d(x); return x.getFullYear() + '-' + (x.getMonth() + 1) + '-' + x.getDate(); }
+  function doneByDay() {
+    var m = {};
+    (S.tasks || []).forEach(function (t) { if (t.status === 'done' && t.updatedAt) { var k = dayKey(t.updatedAt); m[k] = (m[k] || 0) + 1; } });
+    return m;
+  }
+  function streakSection(now) {
+    var by = doneByDay(), goal = Math.max(1, +(S.settings && S.settings.dailyGoal) || 3);
+    var today = by[dayKey(now)] || 0;
+    var cur = 0, x = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    if (!today) x.setDate(x.getDate() - 1);
+    while (by[dayKey(x)]) { cur++; x.setDate(x.getDate() - 1); }
+    var WEEKS = 20, start = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    start.setDate(start.getDate() - ((start.getDay() + 6) % 7) - 7 * (WEEKS - 1));
+    var best = 0, run = 0, cells = '', y = new Date(start), active = 0;
+    for (var i = 0; i < WEEKS * 7; i++) {
+      var n = by[dayKey(y)] || 0, future = y > now;
+      run = n ? run + 1 : 0; best = Math.max(best, run); if (n) active++;
+      var lvl = future ? 'f' : !n ? 0 : n >= goal * 2 ? 4 : n >= goal ? 3 : n * 2 >= goal ? 2 : 1;
+      cells += '<i class="h' + lvl + (sameDay(y, now) ? ' tdy' : '') + '" title="' + y.getDate() + '/' + (y.getMonth() + 1) + ': ' + n + ' việc"></i>';
+      y.setDate(y.getDate() + 1);
+    }
+    var pct = Math.min(100, Math.round(100 * today / goal));
+    return '<section class="streak"><div class="sec-head"><h3 class="sec-title">Chuỗi</h3><button class="sec-link" data-action="open-settings">Mục tiêu ' + goal + ' việc/ngày</button></div>' +
+      '<div class="streak-top"><div class="streak-n"><b>' + cur + '</b><span>ngày liên tiếp</span></div>' +
+      '<div class="streak-today"><div class="goal-bar"><span style="width:' + pct + '%"></span></div><small>' + (today >= goal ? 'Hôm nay đã đủ ' + today + '/' + goal + ' việc' : today ? 'Hôm nay ' + today + '/' + goal + ' việc' : 'Hôm nay chưa xong việc nào, làm 1 việc để giữ chuỗi') + '</small></div></div>' +
+      '<div class="heat" style="grid-template-columns:repeat(' + WEEKS + ',1fr)">' + cells + '</div>' +
+      '<div class="heat-foot"><span>Dài nhất ' + best + ' ngày · ' + active + ' ngày có làm</span><span class="heat-key">Ít <i class="h1"></i><i class="h2"></i><i class="h3"></i><i class="h4"></i> Nhiều</span></div></section>';
+  }
+
 
   function daybar(events, now) {
     var a = 6 * 60, b = 24 * 60, span = b - a;
@@ -461,6 +596,7 @@
       '<div class="f two"><div><label for="g-ws">Cuối tuần từ</label><input id="g-ws" class="input" type="time" name="weekendStart" value="' + esc(st.weekendStart || '08:30') + '"></div><div><label for="g-we">đến</label><input id="g-we" class="input" type="time" name="weekendEnd" value="' + esc(st.weekendEnd || '22:30') + '"></div></div>' +
       '<div class="f three"><div><label for="g-max">Khung tối đa</label><input id="g-max" class="input" type="number" min="30" step="15" name="maxBlock" value="' + esc(st.maxBlock || 90) + '"></div><div><label for="g-brk">Nghỉ</label><input id="g-brk" class="input" type="number" min="0" step="5" name="breakMinutes" value="' + esc(st.breakMinutes || 15) + '"></div><div><label for="g-day">Mỗi ngày</label><input id="g-day" class="input" type="number" min="60" step="30" name="maxPerDay" value="' + esc(st.maxPerDay || 300) + '"></div></div>' +
       '<p class="help" style="margin-top:-6px">Đơn vị: phút.</p>' +
+      '<div class="f"><label for="g-goal">Mục tiêu mỗi ngày (số việc xong để giữ chuỗi)</label><input id="g-goal" class="input" type="number" min="1" max="20" name="dailyGoal" value="' + esc(st.dailyGoal || 3) + '"></div>' +
       '<label class="switch f"><span>Tự xếp lại và ghi lên Calendar<br><span class="help">Mỗi sáng 6:00 và mỗi khi thêm hay sửa việc</span></span><input type="checkbox" name="autoPlan"' + (/^true$/i.test(String(st.autoPlan)) ? ' checked' : '') + '></label>' +
       '<div class="sheet-actions">' + (isDemo() ? '<button type="button" class="btn soft" data-action="reset-demo">Đặt lại dữ liệu mẫu</button>' : '<button type="button" class="btn danger" data-action="disconnect">Ngắt kết nối</button>') +
         '<div class="right"><button type="button" class="btn soft" data-action="close-sheet">Huỷ</button><button class="btn" type="submit">Lưu</button></div></div></form>');
@@ -596,7 +732,7 @@
     }
     if (f.id === 'settingsForm') {
       var url = String(fd.get('url') || '').trim(), token = String(fd.get('token') || '').trim();
-      var prefs = { dayStart: fd.get('dayStart'), dayEnd: fd.get('dayEnd'), weekendStart: fd.get('weekendStart'), weekendEnd: fd.get('weekendEnd'), maxBlock: fd.get('maxBlock'), breakMinutes: fd.get('breakMinutes'), maxPerDay: fd.get('maxPerDay'), autoPlan: fd.get('autoPlan') ? 'true' : 'false' };
+      var prefs = { dayStart: fd.get('dayStart'), dayEnd: fd.get('dayEnd'), weekendStart: fd.get('weekendStart'), weekendEnd: fd.get('weekendEnd'), maxBlock: fd.get('maxBlock'), breakMinutes: fd.get('breakMinutes'), maxPerDay: fd.get('maxPerDay'), autoPlan: fd.get('autoPlan') ? 'true' : 'false', dailyGoal: fd.get('dailyGoal') || '3' };
       var changed = url && token && (!conn || conn.url !== url || conn.token !== token);
       if (changed) { conn = { url: url, token: token }; writeJSON(CONN_KEY, conn); localStorage.removeItem(CACHE_KEY); }
       closeSheet(); run('saveSettings', prefs, changed ? 'Đã nối Google Sheet' : 'Đã lưu cài đặt');
