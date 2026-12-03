@@ -6,7 +6,7 @@
   var conn = readJSON(CONN_KEY);
   var S = readJSON(CACHE_KEY);
   var tab = (location.hash || '#today').slice(1);
-  var ui = { schoolFilter: 'all', showDone: false, openSchool: null };
+  var ui = { schoolFilter: 'all', showDone: false, openSchool: null, day: null };
   var imgCache = readJSON(IMG_KEY) || {};
 
   function readJSON(k) { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } }
@@ -255,17 +255,26 @@
     var done = (S.tasks || []).filter(function (t) { return t.status === 'done'; });
 
     // 7-day strip with a coloured mark for every deadline
-    var strip = '<div class="week7">';
+    var strip = '<div class="week7">', picked = null;
     for (var i = 0; i < 7; i++) {
       var day = new Date(now.getFullYear(), now.getMonth(), now.getDate() + i);
       var due = open.filter(function (t) { return t.due && sameDay(t.due, day); });
-      strip += '<div class="' + (i === 0 ? 'today' : '') + '"><small>' + WD_SHORT[day.getDay()] + '</small><b>' + day.getDate() + '</b><i>' +
-        due.slice(0, 4).map(function (t) { return '<span style="' + vars(t.category) + '"></span>'; }).join('') + '</i></div>';
+      var on = ui.day === day.getTime();
+      if (on) picked = { day: day, items: due };
+      strip += '<button type="button" class="' + (i === 0 ? 'today' : '') + '" data-action="pick-day" data-day="' + day.getTime() + '" aria-pressed="' + on + '"><small>' + WD_SHORT[day.getDay()] + '</small><b>' + day.getDate() + '</b><i>' +
+        due.slice(0, 4).map(function (t) { return '<span style="' + vars(t.category) + '"></span>'; }).join('') + '</i></button>';
     }
     strip += '</div>';
 
     var list = '<section>';
     var any = false;
+    // a picked day shows only its own deadlines
+    if (picked) {
+      any = true;
+      list += '<div class="sec-head"><h3 class="sec-title">' + dateShort(picked.day) + '</h3><button class="sec-link" data-action="pick-day" data-day="' + ui.day + '">Xem tất cả</button></div>' +
+        (picked.items.length ? '<ul class="rows">' + picked.items.map(taskRow).join('') + '</ul>' : '<p class="empty">Không có deadline ngày này.</p>');
+      groups = [];
+    }
     groups.forEach(function (g) {
       if (!g.items.length) return; any = true;
       list += '<h3 class="group ' + (g.key === 'overdue' ? 'overdue' : '') + '"><span>' + g.name + '</span><span>' + g.items.length + '</span></h3><ul class="rows">' + g.items.map(taskRow).join('') + '</ul>';
@@ -505,6 +514,7 @@
       case 'open-settings': settingsSheet(); break;
       case 'ask-claude': askClaude(); break;
       case 'retry': refresh(); break;
+      case 'pick-day': ui.day = ui.day === +a.dataset.day ? null : +a.dataset.day; render(); break;
       case 'toggle-done': ui.showDone = !ui.showDone; render(); break;
       case 'add-classroom':
         var c = (S.classroom || [])[+a.dataset.i];

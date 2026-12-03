@@ -121,8 +121,9 @@ img { display: block; max-width: 100%; }
 
 /* ---------- 7-day strip ---------- */
 .week7 { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
-.week7 div { padding: 8px 0 7px; text-align: center; border-radius: var(--r); background: var(--wash); }
-.week7 div.today { background: var(--ink); color: #fff; }
+.week7 button { border: 0; padding: 8px 0 7px; font: inherit; color: inherit; text-align: center; border-radius: var(--r); background: var(--wash); }
+.week7 button.today b { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 4px; }
+.week7 button[aria-pressed="true"] { background: var(--ink); color: #fff; }
 .week7 small { display: block; font-size: 11px; opacity: .7; }
 .week7 b { display: block; font: 500 15px/1.2 var(--serif); }
 .week7 i { display: flex; gap: 3px; justify-content: center; min-height: 7px; margin-top: 4px; }
