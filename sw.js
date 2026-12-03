@@ -1,5 +1,5 @@
 // Caches the app shell so it opens instantly and works offline. Data always comes from the network.
-var VERSION = 'planner-v5';
+var VERSION = 'planner-v6';
 var SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'scheduler.js', 'demo.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/apple-touch-icon.png'];
 
 self.addEventListener('install', function (e) {

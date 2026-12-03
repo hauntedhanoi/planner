@@ -2,12 +2,11 @@
   'use strict';
 
   /* ---------- connection & data ---------- */
-  var CONN_KEY = 'planner.conn', CACHE_KEY = 'planner.cache', COVER_KEY = 'planner.cover', IMG_KEY = 'planner.schoolimg';
+  var CONN_KEY = 'planner.conn', CACHE_KEY = 'planner.cache', COVER_KEY = 'planner.cover';
   var conn = readJSON(CONN_KEY);
   var S = readJSON(CACHE_KEY);
   var tab = (location.hash || '#today').slice(1);
   var ui = { schoolFilter: 'all', showDone: false, openSchool: null, day: null };
-  var imgCache = readJSON(IMG_KEY) || {};
 
   function readJSON(k) { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } }
   function writeJSON(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
@@ -81,42 +80,11 @@
   function tag(name) { return name ? '<span class="tag" style="' + vars(name) + '">' + esc(name) + '</span>' : ''; }
 
   /** Generative cover art for the hero: bold shapes in the category's colours. */
-  function art(seed, name) {
-    var p = pal(name), h = 0; String(seed).split('').forEach(function (ch) { h = (h * 31 + ch.charCodeAt(0)) >>> 0; });
-    var rnd = function () { h = (h * 1103515245 + 12345) >>> 0; return (h % 1000) / 1000; };
-    var others = (S && S.categories || []).map(function (c) { return c.color; }).filter(function (c) { return c !== p.c1; });
-    var acc = others[Math.floor(rnd() * others.length)] || '#FCCBBD';
-    var x1 = 220 + rnd() * 160, y1 = 40 + rnd() * 60, r1 = 110 + rnd() * 60;
-    var x2 = 40 + rnd() * 120, y2 = 60 + rnd() * 80;
-    return '<svg viewBox="0 0 400 300" preserveAspectRatio="xMidYMid slice" aria-hidden="true">' +
-      '<rect width="400" height="300" fill="' + p.c1 + '"/>' +
-      '<circle cx="' + x1 + '" cy="' + y1 + '" r="' + r1 + '" fill="' + p.c2 + '" opacity=".85"/>' +
-      '<rect x="' + x2 + '" y="' + y2 + '" width="' + (90 + rnd() * 60) + '" height="300" rx="70" fill="' + acc + '"/>' +
-      '<circle cx="' + (x1 - 60) + '" cy="' + (y1 + 60) + '" r="' + (34 + rnd() * 20) + '" fill="' + p.mid + '"/>' +
-      '<path d="M0 ' + (190 + rnd() * 40) + ' Q 200 ' + (120 + rnd() * 60) + ' 400 ' + (200 + rnd() * 30) + ' V300 H0Z" fill="#fff" opacity=".35"/>' +
-      '</svg>';
-  }
 
   var CHECK_SVG = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.6"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>';
 
-  /* ---------- school photos from Wikipedia (free-licensed, cached on this device) ---------- */
-  function schoolImage(s) {
-    if (s.image) return s.image;
-    var key = String(s.name || '').trim().toLowerCase();
-    if (!key) return '';
-    if (key in imgCache) return imgCache[key];
-    imgCache[key] = ''; // mark pending
-    var q = encodeURIComponent(s.name.replace(/\(.*?\)/g, '') + ' university');
-    fetch('https://en.wikipedia.org/w/api.php?action=query&format=json&origin=*&generator=search&gsrlimit=1&gsrsearch=' + q + '&prop=pageimages&piprop=thumbnail&pithumbsize=640')
-      .then(function (r) { return r.json(); })
-      .then(function (j) {
-        var pages = j && j.query && j.query.pages, url = '';
-        if (pages) { var first = pages[Object.keys(pages)[0]]; url = first && first.thumbnail ? first.thumbnail.source : ''; }
-        imgCache[key] = url; writeJSON(IMG_KEY, imgCache);
-        if (url && tab === 'schools') render();
-      }).catch(function () {});
-    return '';
-  }
+  /* School logos: only the link saved with the school, taken from the school's own website. */
+  function schoolImage(s) { return s.image || ''; }
 
   /* ---------- rendering ---------- */
   var TITLES = { today: 'Hôm nay', deadlines: 'Deadline', schools: 'Hồ sơ', week: 'Tuần này' };
@@ -169,7 +137,7 @@
     if (top) {
       var cd = countdown(top.due), blk = nextBlockFor(top.id), left = Scheduler.remainingMinutes(top);
       hero = '<article class="hero" style="' + vars(top.category) + '">' +
-        '<div class="hero-art">' + (cover ? '<img src="' + cover + '" alt="">' : art(top.id, top.category)) + '</div>' +
+        '<div class="hero-art">' + (cover ? '<img src="' + cover + '" alt="">' : '') + '</div>' +
         '<div class="hero-glass">' +
           (blk ? '<p class="hero-kicker">' + hhmm(blk.start) + ', ' + dateShort(blk.start) + '</p>' : '') +
           '<h2 class="hero-title">' + esc(top.title) + '</h2>' +
@@ -179,7 +147,7 @@
             '<button class="btn soft" data-action="edit-task" data-id="' + esc(top.id) + '">Sửa</button></div>' +
         '</div></article>';
     } else {
-      hero = '<article class="hero hero-empty" style="' + vars('') + '"><div class="hero-art">' + (cover ? '<img src="' + cover + '" alt="">' : art('empty', (S.categories[0] || {}).name)) + '</div>' +
+      hero = '<article class="hero hero-empty" style="' + vars('') + '"><div class="hero-art">' + (cover ? '<img src="' + cover + '" alt="">' : '') + '</div>' +
         '<div class="hero-glass"><h2 class="hero-title">Hết việc 🎉</h2></div></article>';
     }
 
@@ -446,7 +414,7 @@
       '<div class="f"><label for="c-url">Link Web App</label><input id="c-url" class="input" name="url" type="url" value="' + esc(conn && conn.url || '') + '" placeholder="https://script.google.com/macros/s/…/exec"></div>' +
       '<div class="f"><label for="c-token">Mã truy cập</label><input id="c-token" class="input" name="token" autocomplete="off" value="' + esc(conn && conn.token || '') + '" placeholder="Trong sheet Settings, dòng token"></div>' +
       (S && S.sheetUrl ? '<p class="help"><a href="' + esc(S.sheetUrl) + '" target="_blank" rel="noopener">Mở Google Sheet</a></p>' : '') +
-      '<div class="f" style="margin-top:14px"><span class="lbl">Ảnh bìa ở mục Làm ngay</span><div class="cover-preview">' + (cover ? '<img src="' + cover + '" alt="">' : art('preview', (S && S.categories[1] || {}).name)) + '</div>' +
+      '<div class="f" style="margin-top:14px"><span class="lbl">Ảnh bìa ở mục Làm ngay</span><div class="cover-preview">' + (cover ? '<img src="' + cover + '" alt="">' : '') + '</div>' +
         '<div class="pick"><label class="btn small soft" for="c-cover">Chọn ảnh</label><input id="c-cover" type="file" accept="image/*" hidden>' + (cover ? '<button type="button" class="btn small soft" data-action="clear-cover">Dùng hình màu tự động</button>' : '') + '</div></div>' +
       '<div class="f two"><div><label for="g-ds">Ngày thường từ</label><input id="g-ds" class="input" type="time" name="dayStart" value="' + esc(st.dayStart || '08:00') + '"></div><div><label for="g-de">đến</label><input id="g-de" class="input" type="time" name="dayEnd" value="' + esc(st.dayEnd || '23:00') + '"></div></div>' +
       '<div class="f two"><div><label for="g-ws">Cuối tuần từ</label><input id="g-ws" class="input" type="time" name="weekendStart" value="' + esc(st.weekendStart || '08:30') + '"></div><div><label for="g-we">đến</label><input id="g-we" class="input" type="time" name="weekendEnd" value="' + esc(st.weekendEnd || '22:30') + '"></div></div>' +
