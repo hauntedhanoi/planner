@@ -128,7 +128,7 @@
   }
 
   /* ---------- rendering ---------- */
-  var TITLES = { today: 'Hôm nay', deadlines: 'Deadline', schools: 'Hồ sơ', week: 'Tuần này' };
+  var TITLES = { today: 'Hôm nay', deadlines: 'Deadline', schools: 'Hồ sơ', week: 'Tuần này', stats: 'Thống kê' };
 
   function render() {
     document.getElementById('topDate').textContent = dateLong(new Date());
@@ -139,7 +139,7 @@
     renderBanner();
     var view = document.getElementById('view');
     if (!S) { view.innerHTML = '<p class="loading">Đang tải…</p>'; return; }
-    view.innerHTML = ({ today: viewToday, deadlines: viewDeadlines, schools: viewSchools, week: viewWeek }[tab] || viewToday)();
+    view.innerHTML = ({ today: viewToday, deadlines: viewDeadlines, schools: viewSchools, week: viewWeek, stats: viewStats }[tab] || viewToday)();
     renderSide();
   }
 
@@ -208,9 +208,67 @@
     var missing = classroomMissing();
     var cr = missing.length ? '<section><div class="sec-head"><h3 class="sec-title">Classroom</h3></div><ul class="rows">' + missing.slice(0, 3).map(classroomRow).join('') + '</ul></section>' : '';
 
-    return '<div class="cols"><div class="col">' + hero + agenda + streakSection(now) + '</div><div class="col">' + next + cr + appsSection(now) + '</div></div>';
+    return '<div class="cols today-cols"><div class="col">' + hero + glance(now) + agenda + '<div class="wide-only">' + streakSection(now) + '</div></div><div class="col">' + next + cr + '<div class="wide-only">' + appsSection(now) + '</div></div></div>';
   }
 
+
+  /* ---------- phone: one compact row instead of the full charts ---------- */
+  function streakInfo(now) {
+    var by = doneByDay(), goal = Math.max(1, +(S.settings && S.settings.dailyGoal) || 3), today = by[dayKey(now)] || 0;
+    var cur = 0, x = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    if (!today) x.setDate(x.getDate() - 1);
+    while (by[dayKey(x)]) { cur++; x.setDate(x.getDate() - 1); }
+    return { by: by, goal: goal, today: today, cur: cur };
+  }
+  function glance(now) {
+    var k = streakInfo(now), all = S.schools || [], sent = all.filter(isSent).length;
+    var pct = Math.min(100, Math.round(100 * k.today / k.goal));
+    return '<div class="glance narrow-only">' +
+      '<button class="glance-card g-streak" data-tab-go="stats"><b>' + k.cur + '</b><span>ngày liên tiếp</span><i class="goal-bar"><span style="width:' + pct + '%"></span></i><small>Hôm nay ' + k.today + '/' + k.goal + '</small></button>' +
+      (all.length ? '<button class="glance-card g-apps" data-tab-go="stats"><b>' + sent + '/' + all.length + '</b><span>trường đã nộp</span><i class="goal-bar"><span style="width:' + Math.round(100 * sent / all.length) + '%"></span></i><small>Xem thống kê</small></button>' : '') +
+      '</div>';
+  }
+
+  /* ---------- stats tab ---------- */
+  function viewStats() {
+    var now = new Date(), k = streakInfo(now), tasks = S.tasks || [];
+    var done = tasks.filter(function (t) { return t.status === 'done' && t.updatedAt; });
+    var wk = function (n) { var a = new Date(now.getFullYear(), now.getMonth(), now.getDate()); a.setDate(a.getDate() - ((a.getDay() + 6) % 7) - 7 * n); return a; };
+    var inWeek = function (t, n) { var u = d(t.updatedAt); return u >= wk(n) && u < (n ? wk(n - 1) : new Date(8.64e15)); };
+    var thisW = done.filter(function (t) { return inWeek(t, 0); }).length, lastW = done.filter(function (t) { return inWeek(t, 1); }).length;
+    var dated = done.filter(function (t) { return t.due; }), onTime = dated.filter(function (t) { return d(t.updatedAt) <= d(t.due); }).length;
+    var late = tasks.filter(function (t) { return t.status !== 'done' && t.due && d(t.due) < now; }).length;
+    var kpi = function (n, label, sub, cls) { return '<div class="kpi ' + (cls || '') + '"><b>' + n + '</b><span>' + label + '</span>' + (sub ? '<small>' + sub + '</small>' : '') + '</div>'; };
+    var tiles = '<div class="kpis">' +
+      kpi(k.cur, 'ngày liên tiếp', 'mục tiêu ' + k.goal + ' việc/ngày', 'k-green') +
+      kpi(thisW, 'việc xong tuần này', 'tuần trước ' + lastW, 'k-blue') +
+      kpi(dated.length ? Math.round(100 * onTime / dated.length) + '%' : '–', 'xong đúng hạn', onTime + '/' + dated.length + ' việc', 'k-lilac') +
+      kpi(late, 'việc đang trễ', late ? 'xem ở Deadline' : 'không có', late ? 'k-red' : '') + '</div>';
+
+    // finished tasks per week, stacked by category
+    var W = 8, cats = {}, weeks = [];
+    for (var i = W - 1; i >= 0; i--) {
+      var row = {}; done.filter(function (t) { return inWeek(t, i); }).forEach(function (t) { var c = t.category || 'Khác'; row[c] = (row[c] || 0) + 1; cats[c] = (cats[c] || 0) + 1; });
+      weeks.push({ at: wk(i), row: row, n: Object.keys(row).reduce(function (s, c) { return s + row[c]; }, 0) });
+    }
+    var top = Math.max.apply(null, weeks.map(function (w) { return w.n; }).concat([1]));
+    var order = Object.keys(cats).sort(function (a, b) { return cats[b] - cats[a]; });
+    var bars = '<section><div class="sec-head"><h3 class="sec-title">Việc xong mỗi tuần</h3></div><div class="wbars">' + weeks.map(function (w, i) {
+      return '<div class="wbar' + (i === W - 1 ? ' cur' : '') + '"><span class="wbar-n">' + (w.n || '') + '</span><div class="wbar-col" style="height:' + Math.round(100 * w.n / top) + '%">' +
+        order.filter(function (c) { return w.row[c]; }).map(function (c) { return '<i style="' + vars(c) + ';flex:' + w.row[c] + '" title="' + esc(c) + ': ' + w.row[c] + '"></i>'; }).join('') +
+        '</div><small>' + w.at.getDate() + '/' + (w.at.getMonth() + 1) + '</small></div>';
+    }).join('') + '</div><div class="legend">' + order.map(function (c) { return '<span style="' + vars(c) + '"><i></i>' + esc(c) + '</span>'; }).join('') + '</div></section>';
+
+    // open work by category: how much is left
+    var open = {}; tasks.filter(function (t) { return t.status !== 'done'; }).forEach(function (t) { var c = t.category || 'Khác'; open[c] = (open[c] || 0) + Scheduler.remainingMinutes(t); });
+    var on = Object.keys(open).sort(function (a, b) { return open[b] - open[a]; }), omax = Math.max.apply(null, on.map(function (c) { return open[c]; }).concat([1]));
+    var left = on.length ? '<section><div class="sec-head"><h3 class="sec-title">Việc còn lại theo nhóm</h3></div><ul class="hbars">' + on.map(function (c) {
+      var n = tasks.filter(function (t) { return t.status !== 'done' && (t.category || 'Khác') === c; }).length;
+      return '<li style="' + vars(c) + '"><span>' + esc(c) + '</span><span class="track"><span class="now" style="width:' + (open[c] / omax * 100) + '%"></span></span><span class="h">' + hours(open[c]) + '<small>' + n + ' việc</small></span></li>';
+    }).join('') + '</ul></section>' : '';
+
+    return '<div class="stats-view">' + tiles + '<div class="cols"><div class="col">' + streakSection(now) + bars + '</div><div class="col">' + appsSection(now) + left + '</div></div></div>';
+  }
   /* ---------- applications overview: stages, regions, deadlines ---------- */
   var REGIONS = [
     { name: 'Mỹ', c1: '#BCD8F5', c2: '#1F4F86' },
@@ -322,11 +380,7 @@
     return m;
   }
   function streakSection(now) {
-    var by = doneByDay(), goal = Math.max(1, +(S.settings && S.settings.dailyGoal) || 3);
-    var today = by[dayKey(now)] || 0;
-    var cur = 0, x = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    if (!today) x.setDate(x.getDate() - 1);
-    while (by[dayKey(x)]) { cur++; x.setDate(x.getDate() - 1); }
+    var k = streakInfo(now), by = k.by, goal = k.goal, today = k.today, cur = k.cur;
     var WEEKS = 20, start = new Date(now.getFullYear(), now.getMonth(), now.getDate());
     start.setDate(start.getDate() - ((start.getDay() + 6) % 7) - 7 * (WEEKS - 1));
     var best = 0, run = 0, cells = '', y = new Date(start), active = 0;
